@@ -27,7 +27,7 @@ Los paquetes no están publicados en npm ni en PyPI.
 ## TypeScript (Node 20 o superior)
 
 ```bash
-git clone https://github.com/<org>/vigialegal-sdk
+git clone https://github.com/Vigia-Legal/vigialegal-sdk
 cd vigialegal-sdk/typescript && npm ci
 # en su proyecto:
 npm install /ruta/a/vigialegal-sdk/typescript
@@ -44,7 +44,7 @@ console.log(await vigia.estatus("AAA010101AAA"));
 ## Python (3.10 o superior)
 
 ```bash
-pip install "git+https://github.com/<org>/vigialegal-sdk#subdirectory=python"
+pip install "git+https://github.com/Vigia-Legal/vigialegal-sdk#subdirectory=python"
 ```
 
 ```python
