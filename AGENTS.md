@@ -44,9 +44,10 @@ Las escrituras de proveedores, contratos, documentos y lotes exigen `Idempotency
 - Archivo: 4 MB directo, 25 MB en dos pasos. ZIP: 100 MB, 200 archivos.
 
 ## Webhooks
-- `X-Vigia-Signature: sha256=<hex>`: HMAC-SHA256 del cuerpo **crudo** con el secreto del endpoint como texto. También llegan `X-Vigia-Event-Type` y `X-Vigia-Delivery-Id`.
+- `X-Vigia-Signature-256: t=<unix>,v1=<hex>`: v1 = HMAC-SHA256 de `"<t>.<cuerpo crudo>"` con el secreto del endpoint como texto. **Llega con la próxima versión de la app.** `t` es nuevo en cada intento.
+- `X-Vigia-Signature: sha256=<hex>` (anterior, solo el cuerpo crudo) se sigue enviando; acéptela solo de forma explícita. También llegan `X-Vigia-Event-Type` y `X-Vigia-Delivery-Id`.
 - Endpoint HTTPS; conteste 2xx en menos de 10 s. Hay 3 intentos (luego de 1 y 5 minutos); después la entrega se descarta: conserve el sondeo de respaldo.
-- La firma no incluye marca de tiempo: descarte repetidos por `event_id`.
+- Rechace si |ahora − t| > 300 s, compare en tiempo constante y descarte repetidos por `X-Vigia-Delivery-Id` y `event_id`.
 
 ## Lo que NO existe (no lo construya ni lo prometa)
 - OAuth *client credentials* para la API.

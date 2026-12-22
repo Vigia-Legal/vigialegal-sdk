@@ -1814,7 +1814,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "rfc": "SIN151020AB3",
+                 *       "rfc": "AAA010101AAA",
                  *       "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
                  *       "numero_repse": "AR12345/2024",
                  *       "vigencia_repse": "2027-06-30",
@@ -1840,7 +1840,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "rfc": "SIN151020AB3",
+                     *       "rfc": "AAA010101AAA",
                      *       "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
                      *       "estado": "onboarding",
                      *       "semaforo": null,
@@ -1893,11 +1893,11 @@ export interface operations {
                      * @example {
                      *       "proveedor": {
                      *         "id": "prov_ejemplo_existente",
-                     *         "rfc": "SIN151020AB3"
+                     *         "rfc": "AAA010101AAA"
                      *       },
                      *       "error": {
                      *         "code": "proveedor_existe",
-                     *         "message": "Ya hay un proveedor con el RFC SIN151020AB3.",
+                     *         "message": "Ya hay un proveedor con el RFC AAA010101AAA.",
                      *         "param": "rfc"
                      *       },
                      *       "request_id": "req_8kLq2vR7xN1cT5mB0wZ3pJ6a"
@@ -1964,7 +1964,7 @@ export interface operations {
                  * @example {
                  *       "proveedores": [
                  *         {
-                 *           "rfc": "MIB140812QW1",
+                 *           "rfc": "CCC030303CCC",
                  *           "razon_social": "Mantenimiento Industrial del Bajío, S.A. de C.V.",
                  *           "contacto_nombre": "Jorge Ramírez",
                  *           "contacto_correo": "jorge.ramirez@ejemplo.mx"
@@ -1976,7 +1976,7 @@ export interface operations {
                  *           "contacto_correo": "laura@ejemplo.mx"
                  *         },
                  *         {
-                 *           "rfc": "LIM180305KJ2",
+                 *           "rfc": "XAXX010101000",
                  *           "razon_social": "Limpieza Industrial Monterrey, S.A. de C.V.",
                  *           "contacto_nombre": "Pedro Salinas",
                  *           "contacto_correo": "pedro.salinas"
@@ -2008,7 +2008,7 @@ export interface operations {
                      *       "resultados": [
                      *         {
                      *           "indice": 0,
-                     *           "rfc": "MIB140812QW1",
+                     *           "rfc": "CCC030303CCC",
                      *           "resultado": "creado",
                      *           "id": "prov_ejemplo_nuevo"
                      *         },
@@ -2020,7 +2020,7 @@ export interface operations {
                      *         },
                      *         {
                      *           "indice": 2,
-                     *           "rfc": "LIM180305KJ2",
+                     *           "rfc": "XAXX010101000",
                      *           "resultado": "invalido",
                      *           "error": {
                      *             "code": "parametro_invalido",

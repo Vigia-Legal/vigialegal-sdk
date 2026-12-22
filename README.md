@@ -63,7 +63,26 @@ with VigiaClient(os.environ["VIGIA_BASE_URL"], os.environ["VIGIA_API_KEY"]) as v
 - Errores con `code`, `param` y `request_id`.
 - Subida en dos pasos para archivos de más de 4 MB, sin mandar su llave al almacenamiento.
 - Lote ZIP de punta a punta y paginación por cursor.
-- Verificación de la firma `X-Vigia-Signature` de los webhooks.
+- Verificación de la firma `X-Vigia-Signature-256` de los webhooks, con tolerancia de tiempo.
+
+## Webhooks
+
+> **La firma `X-Vigia-Signature-256` llega con la próxima versión de la app.** Hasta que su instalación la mande, habilite la firma anterior (`permitirFirmaAnterior` / `allow_legacy_signature`; en los ejemplos, `VIGIA_ACEPTAR_FIRMA_ANTERIOR=1`).
+
+| Encabezado | Contenido |
+|---|---|
+| `X-Vigia-Signature-256` | `t=<unix segundos>,v1=<hex>`, con v1 = HMAC-SHA256(secreto, `"<t>.<cuerpo crudo>"`). `t` es nuevo en cada intento, también en los reintentos |
+| `X-Vigia-Signature` | Anterior: `sha256=<hex>` del cuerpo crudo, sin marca de tiempo. Se sigue enviando |
+
+Al recibir: verifique sobre el cuerpo crudo, compare en tiempo constante, rechace si |ahora − t| > 300 s y deduplique por `X-Vigia-Delivery-Id` (y por `event_id`, que va dentro del cuerpo firmado). Los helpers hacen la verificación y la tolerancia (configurable); la deduplicación es suya.
+
+```ts
+const evento = leerEvento(cuerpoCrudo, req.header(ENCABEZADOS_DE_WEBHOOK.firma), secreto);
+```
+
+```python
+evento = leer_evento(cuerpo_crudo, request.headers.get("x-vigia-signature-256"), secreto)
+```
 
 ## Actualizar desde la referencia publicada
 
@@ -73,10 +92,12 @@ with VigiaClient(os.environ["VIGIA_BASE_URL"], os.environ["VIGIA_API_KEY"]) as v
 
 El script se detiene si la referencia publicada trae menos rutas que la del repositorio.
 
+Además, el flujo `.github/workflows/openapi.yml` lo hace a diario (y a mano desde Actions → «Actualizar OpenAPI»): baja la referencia publicada, regenera, corre los tests y, si algo cambió, abre un PR (si la referencia publicada trae menos operaciones que la del repositorio, no cambia nada y deja un aviso en la corrida) desde la rama `auto/openapi` con `GITHUB_TOKEN`, sin secretos externos. Requiere activar en Settings → Actions → General «Allow GitHub Actions to create and approve pull requests» (en la organización y en el repositorio). Los PR abiertos con `GITHUB_TOKEN` no disparan CI: los tests ya corrieron en ese flujo.
+
 ## Alcance
 
 Es la parte pública de la API. No hay OAuth *client credentials*, llaves sin vencimiento, sincronización bidireccional ni consulta directa al IMSS o al SIROC. Vigía Legal ayuda a controlar el riesgo de cumplimiento; las decisiones siguen siendo de su empresa.
 
 ## English
 
-Developer kit for the Vigía Legal API (REPSE vendor compliance, Mexico): OpenAPI reference, typed TypeScript and Python clients, examples, a Bruno collection and agent instructions (`AGENTS.md`, in Spanish). You need your instance URL and an API key (`vgl_test_…` for sandbox), sent as `Authorization: Bearer`. Webhooks are signed with `X-Vigia-Signature: sha256=<hex HMAC of the raw body>`. **ZIP batch upload: available in sandbox; coming soon to production.** Packages are not published to npm or PyPI. MIT license.
+Developer kit for the Vigía Legal API (REPSE vendor compliance, Mexico): OpenAPI reference, typed TypeScript and Python clients, examples, a Bruno collection and agent instructions (`AGENTS.md`, in Spanish). You need your instance URL and an API key (`vgl_test_…` for sandbox), sent as `Authorization: Bearer`. Webhooks: `X-Vigia-Signature-256: t=<unix>,v1=<hex HMAC of "t.rawBody">` (**ships with the next app release**); reject if older than 300 s and deduplicate by `X-Vigia-Delivery-Id`. The previous `X-Vigia-Signature: sha256=<hex>` is still sent and the helpers accept it only when you opt in. **ZIP batch upload: available in sandbox; coming soon to production.** Packages are not published to npm or PyPI. MIT license.

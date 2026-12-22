@@ -18,7 +18,7 @@ Lea `AGENTS.md` (raíz): entornos, alcances, errores, idempotencia, límites y l
 ## Antes de dar por terminado
 - [ ] La llave no está en el código ni en logs.
 - [ ] Claves de idempotencia derivadas del dato de origen.
-- [ ] La firma del webhook se verifica sobre el cuerpo crudo y se descartan `event_id` repetidos.
+- [ ] El webhook se verifica con `X-Vigia-Signature-256` sobre el cuerpo crudo (tolerancia 300 s) y se descartan `X-Vigia-Delivery-Id` / `event_id` repetidos.
 - [ ] `needs_review` no se trata como error ni como válido.
 - [ ] Una falla del gate de pago no aprueba el pago.
 - [ ] Los lotes ZIP se marcan como disponibles en sandbox; en producción próximamente.

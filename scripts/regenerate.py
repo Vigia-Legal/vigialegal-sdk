@@ -25,12 +25,19 @@ ROOT = Path(__file__).resolve().parent.parent
 BASE = "https://www.vigialegal.mx/desarrolladores"
 ARCHIVOS = {"es": "openapi.es.json", "en": "openapi.json"}
 METODOS = ("get", "post", "put", "patch", "delete")
+FUENTE_ATRASADA = 3  # código de salida: la fuente trae menos operaciones
 # Valores de ejemplo de la fuente que se sustituyen por otros neutros.
 SUSTITUCIONES = (
     (r"\b[A-Z]{3}-0042\b", "CT-0042"),
     (r"con el de [A-Z]{2,} es", "con un perfil de ejemplo es"),
     (r"with the [A-Z]{2,} profile it is", "with a sample profile it is"),
+    (r"@example\.(?:com|org)\b", "@ejemplo.mx"),
 )
+# Los únicos RFC que pueden quedar en el repositorio: genéricos del SAT.
+RFC_GENERICOS = ("AAA010101AAA", "BBB020202BBB", "CCC030303CCC", "XAXX010101000")
+# Reemplazo de cualquier otro, por orden de aparición.
+RFC_DE_REEMPLAZO = ("AAA010101AAA", "CCC030303CCC", "XAXX010101000")
+RFC = re.compile(r"(?<![A-ZÑ&])[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}(?![A-Z0-9])")
 
 
 def operaciones(spec: dict[str, Any]) -> set[str]:
@@ -41,7 +48,9 @@ def operaciones(spec: dict[str, Any]) -> set[str]:
 def limpiar(texto: str) -> str:
     for patron, hasta in SUSTITUCIONES:
         texto = re.sub(patron, hasta, texto)
-    return texto
+    otros = dict.fromkeys(r for r in RFC.findall(texto) if r not in RFC_GENERICOS)
+    nuevos = {r: RFC_DE_REEMPLAZO[i % len(RFC_DE_REEMPLAZO)] for i, r in enumerate(otros)}
+    return RFC.sub(lambda m: nuevos.get(m[0], m[0]), texto)
 
 
 def actualizar_specs(args: argparse.Namespace) -> None:
@@ -57,7 +66,8 @@ def actualizar_specs(args: argparse.Namespace) -> None:
         if destino.exists() and not args.allow_removals:
             faltan = operaciones(json.loads(destino.read_text(encoding="utf-8"))) - operaciones(spec)
             if faltan:
-                sys.exit(f"{nombre}: la fuente no trae {sorted(faltan)}. No se cambió. (--allow-removals para aceptarlo)")
+                print(f"{nombre}: la fuente no trae {sorted(faltan)}. No se cambió. (--allow-removals para aceptarlo)", file=sys.stderr)
+                sys.exit(FUENTE_ATRASADA)
         destino.write_text(json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 

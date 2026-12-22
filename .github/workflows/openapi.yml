@@ -1,0 +1,61 @@
+name: Actualizar OpenAPI
+on:
+  schedule:
+    - cron: "17 12 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: openapi
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+      - run: npm ci
+        working-directory: typescript
+      - name: Regenerar desde la referencia publicada
+        run: |
+          codigo=0
+          python scripts/regenerate.py || codigo=$?
+          if [ "$codigo" = 3 ]; then
+            echo "::warning::La referencia publicada trae menos operaciones que openapi/: no se cambió nada."
+          elif [ "$codigo" != 0 ]; then
+            exit "$codigo"
+          fi
+      - run: npm run build && npm run typecheck && npm test
+        working-directory: typescript
+      - run: npm install --no-package-lock && npm run typecheck
+        working-directory: examples/typescript
+      - run: pip install -e '.[dev]' && pytest && mypy
+        working-directory: python
+      - name: Abrir o actualizar el PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rutas="openapi bruno typescript/src/types/openapi.ts python/vigialegal/_types.py"
+          if [ -z "$(git status --porcelain -- $rutas)" ]; then
+            echo "Sin cambios."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b auto/openapi
+          git add -A -- $rutas
+          git commit -m "chore: actualizar la referencia OpenAPI publicada"
+          git push --force origin auto/openapi
+          if [ -z "$(gh pr list --head auto/openapi --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head auto/openapi \
+              --title "Actualizar la referencia OpenAPI" \
+              --body "Referencia publicada descargada y tipos regenerados por el flujo diario. Los tests pasaron en ese flujo."
+          fi

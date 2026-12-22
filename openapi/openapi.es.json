@@ -1418,7 +1418,7 @@
                 "$ref": "#/components/schemas/AltaDeProveedor"
               },
               "example": {
-                "rfc": "SIN151020AB3",
+                "rfc": "AAA010101AAA",
                 "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
                 "numero_repse": "AR12345/2024",
                 "vigencia_repse": "2027-06-30",
@@ -1454,7 +1454,7 @@
                   "$ref": "#/components/schemas/ProveedorDadoDeAlta"
                 },
                 "example": {
-                  "rfc": "SIN151020AB3",
+                  "rfc": "AAA010101AAA",
                   "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
                   "estado": "onboarding",
                   "semaforo": null,
@@ -1619,11 +1619,11 @@
                 "example": {
                   "proveedor": {
                     "id": "prov_ejemplo_existente",
-                    "rfc": "SIN151020AB3"
+                    "rfc": "AAA010101AAA"
                   },
                   "error": {
                     "code": "proveedor_existe",
-                    "message": "Ya hay un proveedor con el RFC SIN151020AB3.",
+                    "message": "Ya hay un proveedor con el RFC AAA010101AAA.",
                     "param": "rfc"
                   },
                   "request_id": "req_8kLq2vR7xN1cT5mB0wZ3pJ6a"
@@ -1759,7 +1759,7 @@
           {
             "lang": "cURL",
             "label": "curl",
-            "source": "curl -X POST \"https://app.vigialegal.mx/api/v1/providers\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 2b0d7c1e-8f3a-4e52-a1d9-5c6e7f8a9b10\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"rfc\": \"SIN151020AB3\",\n  \"razon_social\": \"Servicios Integrales del Norte, S.A. de C.V.\",\n  \"numero_repse\": \"AR12345/2024\",\n  \"vigencia_repse\": \"2027-06-30\",\n  \"registro_patronal\": \"Y5412345109\",\n  \"direccion_fiscal\": \"Av. Constitución 100, Monterrey, N.L., C.P. 64000\",\n  \"contacto_nombre\": \"María Treviño\",\n  \"contacto_correo\": \"cumplimiento@ejemplo.mx\",\n  \"contacto_telefono\": \"8180001234\"\n}'"
+            "source": "curl -X POST \"https://app.vigialegal.mx/api/v1/providers\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 2b0d7c1e-8f3a-4e52-a1d9-5c6e7f8a9b10\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"rfc\": \"AAA010101AAA\",\n  \"razon_social\": \"Servicios Integrales del Norte, S.A. de C.V.\",\n  \"numero_repse\": \"AR12345/2024\",\n  \"vigencia_repse\": \"2027-06-30\",\n  \"registro_patronal\": \"Y5412345109\",\n  \"direccion_fiscal\": \"Av. Constitución 100, Monterrey, N.L., C.P. 64000\",\n  \"contacto_nombre\": \"María Treviño\",\n  \"contacto_correo\": \"cumplimiento@ejemplo.mx\",\n  \"contacto_telefono\": \"8180001234\"\n}'"
           }
         ]
       }
@@ -1809,7 +1809,7 @@
               "example": {
                 "proveedores": [
                   {
-                    "rfc": "MIB140812QW1",
+                    "rfc": "CCC030303CCC",
                     "razon_social": "Mantenimiento Industrial del Bajío, S.A. de C.V.",
                     "contacto_nombre": "Jorge Ramírez",
                     "contacto_correo": "jorge.ramirez@ejemplo.mx"
@@ -1821,7 +1821,7 @@
                     "contacto_correo": "laura@ejemplo.mx"
                   },
                   {
-                    "rfc": "LIM180305KJ2",
+                    "rfc": "XAXX010101000",
                     "razon_social": "Limpieza Industrial Monterrey, S.A. de C.V.",
                     "contacto_nombre": "Pedro Salinas",
                     "contacto_correo": "pedro.salinas"
@@ -1861,7 +1861,7 @@
                   "resultados": [
                     {
                       "indice": 0,
-                      "rfc": "MIB140812QW1",
+                      "rfc": "CCC030303CCC",
                       "resultado": "creado",
                       "id": "prov_ejemplo_nuevo"
                     },
@@ -1873,7 +1873,7 @@
                     },
                     {
                       "indice": 2,
-                      "rfc": "LIM180305KJ2",
+                      "rfc": "XAXX010101000",
                       "resultado": "invalido",
                       "error": {
                         "code": "parametro_invalido",
@@ -2192,7 +2192,7 @@
             "description": "El RFC del proveedor.",
             "schema": {
               "type": "string",
-              "example": "SIN151020AB3"
+              "example": "AAA010101AAA"
             }
           }
         ],
@@ -2387,7 +2387,7 @@
           {
             "lang": "cURL",
             "label": "curl",
-            "source": "curl \"https://app.vigialegal.mx/api/v1/providers/SIN151020AB3/contratos\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\""
+            "source": "curl \"https://app.vigialegal.mx/api/v1/providers/AAA010101AAA/contratos\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\""
           }
         ]
       }
@@ -2409,7 +2409,7 @@
             "description": "El RFC del proveedor.",
             "schema": {
               "type": "string",
-              "example": "SIN151020AB3"
+              "example": "AAA010101AAA"
             }
           },
           {
@@ -2786,7 +2786,7 @@
           {
             "lang": "cURL",
             "label": "curl",
-            "source": "curl -X PUT \"https://app.vigialegal.mx/api/v1/providers/SIN151020AB3/contratos/CT-0042\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 5d1e8a37-2c4b-4f60-9a13-7b8c0d2e4f61\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"descripcion\": \"Servicio de mantenimiento de planta\",\n  \"tipo_servicio\": \"mantenimiento\",\n  \"fecha_inicio\": \"2026-01-01\",\n  \"fecha_fin\": \"2026-12-31\",\n  \"registro_patronal\": \"D15-59690-10-5\",\n  \"monto\": 1250000,\n  \"moneda\": \"MXN\"\n}'"
+            "source": "curl -X PUT \"https://app.vigialegal.mx/api/v1/providers/AAA010101AAA/contratos/CT-0042\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 5d1e8a37-2c4b-4f60-9a13-7b8c0d2e4f61\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"descripcion\": \"Servicio de mantenimiento de planta\",\n  \"tipo_servicio\": \"mantenimiento\",\n  \"fecha_inicio\": \"2026-01-01\",\n  \"fecha_fin\": \"2026-12-31\",\n  \"registro_patronal\": \"D15-59690-10-5\",\n  \"monto\": 1250000,\n  \"moneda\": \"MXN\"\n}'"
           }
         ]
       }

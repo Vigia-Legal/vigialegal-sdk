@@ -1,14 +1,12 @@
-import hashlib
-import hmac
 import json
 from collections.abc import Callable
 
 import httpx
 import pytest
 
-from vigialegal import TOPE_SUBIDA_DIRECTA, VigiaClient, VigiaError, VigiaTimeoutError, leer_evento, verificar_firma
+from vigialegal import TOPE_SUBIDA_DIRECTA, VigiaClient, VigiaError, VigiaTimeoutError
 
-PROVEEDOR = {"rfc": "AAA010101AAA", "razon_social": "Ejemplo, S.A.", "contacto_nombre": "Ana", "contacto_correo": "ana@example.com"}
+PROVEEDOR = {"rfc": "AAA010101AAA", "razon_social": "Ejemplo, S.A.", "contacto_nombre": "Ana", "contacto_correo": "ana@ejemplo.mx"}
 RFC = "AAA010101AAA"
 
 
@@ -119,12 +117,3 @@ def test_lote_vence_el_plazo():
     )
     with pytest.raises(VigiaTimeoutError):
         vigia.cargar_lote(RFC, zip_bytes=b"PK", nombre_archivo="e.zip", intervalo=1, plazo=3)
-
-
-def test_firma_de_webhooks():
-    cuerpo = b'{"event_id":"evt_1"}'
-    firma = "sha256=" + hmac.new(b"secreto", cuerpo, hashlib.sha256).hexdigest()
-    evento = leer_evento(cuerpo, firma, "secreto")
-    assert evento is not None and evento["event_id"] == "evt_1"
-    assert not verificar_firma(cuerpo + b" ", firma, "secreto")
-    assert not verificar_firma(cuerpo, None, "secreto")

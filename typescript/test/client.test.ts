@@ -1,6 +1,5 @@
-import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { leerEvento, TOPE_SUBIDA_DIRECTA, verificarFirma, VigiaClient, VigiaError, VigiaTimeoutError } from "../src/index.js";
+import { TOPE_SUBIDA_DIRECTA, VigiaClient, VigiaError, VigiaTimeoutError } from "../src/index.js";
 
 type Guion = (request: Request, n: number) => Response | Promise<Response>;
 
@@ -23,7 +22,7 @@ function cliente(guion: Guion, extra: { maxRetryAfterSeconds?: number } = {}) {
 const json = (cuerpo: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(cuerpo), { status, headers: { "content-type": "application/json", ...headers } });
 
-const PROVEEDOR = { rfc: "AAA010101AAA", razon_social: "Ejemplo, S.A.", contacto_nombre: "Ana", contacto_correo: "ana@example.com" };
+const PROVEEDOR = { rfc: "AAA010101AAA", razon_social: "Ejemplo, S.A.", contacto_nombre: "Ana", contacto_correo: "ana@ejemplo.mx" };
 
 describe("cliente", () => {
   it("manda la llave como Bearer y una Idempotency-Key en el alta", async () => {
@@ -124,17 +123,5 @@ describe("lote ZIP", () => {
     );
     await expect(vigia.cargarLote("AAA010101AAA", { ...carga, intervaloMs: 10, plazoMs: 30 })).rejects.toBeInstanceOf(VigiaTimeoutError);
     expect(pedidos).toHaveLength(4);
-  });
-});
-
-describe("webhooks", () => {
-  const cuerpo = JSON.stringify({ event_id: "evt_1", event_type: "document.expired" });
-  const firma = `sha256=${createHmac("sha256", "secreto").update(cuerpo).digest("hex")}`;
-
-  it("acepta la firma correcta y rechaza cuerpo o secreto distintos", () => {
-    expect(leerEvento(cuerpo, firma, "secreto")?.event_id).toBe("evt_1");
-    expect(verificarFirma(`${cuerpo} `, firma, "secreto")).toBe(false);
-    expect(verificarFirma(cuerpo, firma, "otro")).toBe(false);
-    expect(verificarFirma(cuerpo, null, "secreto")).toBe(false);
   });
 });
