@@ -1,0 +1,21 @@
+meta {
+  name: decidirOrdenDeCompra
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/decisions/po
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "source": "oracle",
+    "externalId": "PO-2026-008123",
+    "providerRfc": "AAA010101AAA",
+    "amount": 850000,
+    "currency": "MXN"
+  }
+}

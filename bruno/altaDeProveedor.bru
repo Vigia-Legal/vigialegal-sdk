@@ -1,0 +1,29 @@
+meta {
+  name: altaDeProveedor
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/providers
+  body: json
+  auth: inherit
+}
+
+headers {
+  Idempotency-Key: {{$guid}}
+}
+
+body:json {
+  {
+    "rfc": "SIN151020AB3",
+    "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
+    "numero_repse": "AR12345/2024",
+    "vigencia_repse": "2027-06-30",
+    "registro_patronal": "Y5412345109",
+    "direccion_fiscal": "Av. Constitución 100, Monterrey, N.L., C.P. 64000",
+    "contacto_nombre": "María Treviño",
+    "contacto_correo": "cumplimiento@ejemplo.mx",
+    "contacto_telefono": "8180001234"
+  }
+}

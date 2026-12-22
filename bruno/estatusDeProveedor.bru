@@ -1,0 +1,11 @@
+meta {
+  name: estatusDeProveedor
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/providers/{{rfc}}/status
+  body: none
+  auth: inherit
+}

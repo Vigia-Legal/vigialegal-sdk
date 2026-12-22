@@ -1,0 +1,19 @@
+meta {
+  name: crearLoteDeDocumentos
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/api/v1/providers/{{rfc}}/documents/lotes
+  body: json
+  auth: inherit
+}
+
+headers {
+  Idempotency-Key: {{$guid}}
+}
+
+body:json {
+  {}
+}

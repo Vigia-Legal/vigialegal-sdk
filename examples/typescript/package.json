@@ -1,0 +1,8 @@
+{
+  "name": "vigialegal-ejemplos",
+  "private": true,
+  "type": "module",
+  "scripts": { "typecheck": "tsc -p tsconfig.json" },
+  "dependencies": { "@vigialegal/sdk": "file:../../typescript", "express": "^5.1.0" },
+  "devDependencies": { "@types/express": "^5.0.0", "@types/node": "^20", "tsx": "^4.19.0", "typescript": "^5" }
+}

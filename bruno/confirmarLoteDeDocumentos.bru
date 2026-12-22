@@ -1,0 +1,31 @@
+meta {
+  name: confirmarLoteDeDocumentos
+  type: http
+  seq: 16
+}
+
+post {
+  url: {{baseUrl}}/api/v1/providers/{{rfc}}/documents/lotes/{{loteId}}/confirmacion
+  body: json
+  auth: inherit
+}
+
+headers {
+  Idempotency-Key: {{$guid}}
+}
+
+body:json {
+  {
+    "archivos": [
+      {
+        "nombre": "octubre/escaneo-003.pdf",
+        "tipo": "OPINION_SAT",
+        "periodo": "2026-09"
+      },
+      {
+        "indice": 4,
+        "omitir": true
+      }
+    ]
+  }
+}

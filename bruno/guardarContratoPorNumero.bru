@@ -1,0 +1,27 @@
+meta {
+  name: guardarContratoPorNumero
+  type: http
+  seq: 9
+}
+
+put {
+  url: {{baseUrl}}/api/v1/providers/{{rfc}}/contratos/{{numeroContrato}}
+  body: json
+  auth: inherit
+}
+
+headers {
+  Idempotency-Key: {{$guid}}
+}
+
+body:json {
+  {
+    "descripcion": "Servicio de mantenimiento de planta",
+    "tipo_servicio": "mantenimiento",
+    "fecha_inicio": "2026-01-01",
+    "fecha_fin": "2026-12-31",
+    "registro_patronal": "D15-59690-10-5",
+    "monto": 1250000,
+    "moneda": "MXN"
+  }
+}

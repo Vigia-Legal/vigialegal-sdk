@@ -1,0 +1,15 @@
+meta {
+  name: autorizarSubidaRepse
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/api/v1/providers/{{rfc}}/documents/subidas
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {}
+}

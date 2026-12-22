@@ -1,0 +1,40 @@
+meta {
+  name: loteDeProveedores
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/v1/providers/lotes
+  body: json
+  auth: inherit
+}
+
+headers {
+  Idempotency-Key: {{$guid}}
+}
+
+body:json {
+  {
+    "proveedores": [
+      {
+        "rfc": "MIB140812QW1",
+        "razon_social": "Mantenimiento Industrial del Bajío, S.A. de C.V.",
+        "contacto_nombre": "Jorge Ramírez",
+        "contacto_correo": "jorge.ramirez@ejemplo.mx"
+      },
+      {
+        "rfc": "BBB020202BBB",
+        "razon_social": "Mantenimiento Integral del Bajío, S.A. de C.V.",
+        "contacto_nombre": "Laura Gómez",
+        "contacto_correo": "laura@ejemplo.mx"
+      },
+      {
+        "rfc": "LIM180305KJ2",
+        "razon_social": "Limpieza Industrial Monterrey, S.A. de C.V.",
+        "contacto_nombre": "Pedro Salinas",
+        "contacto_correo": "pedro.salinas"
+      }
+    ]
+  }
+}

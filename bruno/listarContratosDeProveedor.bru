@@ -1,0 +1,11 @@
+meta {
+  name: listarContratosDeProveedor
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/v1/providers/{{rfc}}/contratos
+  body: none
+  auth: inherit
+}

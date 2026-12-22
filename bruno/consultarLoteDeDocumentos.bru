@@ -1,0 +1,11 @@
+meta {
+  name: consultarLoteDeDocumentos
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{baseUrl}}/api/v1/providers/{{rfc}}/documents/lotes/{{loteId}}
+  body: none
+  auth: inherit
+}

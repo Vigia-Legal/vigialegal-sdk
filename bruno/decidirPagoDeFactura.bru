@@ -1,0 +1,22 @@
+meta {
+  name: decidirPagoDeFactura
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/decisions/invoice
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "source": "oracle",
+    "externalId": "AP-INV-2026-004711",
+    "providerRfc": "AAA010101AAA",
+    "amount": 128400.5,
+    "currency": "MXN",
+    "cfdiUuid": "1F1E1D1C-0001-4A1B-9C2D-000000000001"
+  }
+}

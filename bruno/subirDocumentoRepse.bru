@@ -1,0 +1,19 @@
+meta {
+  name: subirDocumentoRepse
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/api/v1/providers/{{rfc}}/documents
+  body: json
+  auth: inherit
+}
+
+headers {
+  Idempotency-Key: {{$guid}}
+}
+
+body:json {
+  {}
+}
