@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RFC_GENERICOS = {"AAA010101AAA", "BBB020202BBB", "CCC030303CCC", "XAXX010101000"}
+RFC_GENERICOS = {"AAA010101AAA", "BBB020202BBB", "CCC030303CCC", "XAXX010101000", "XEXX010101000"}
 RFC = re.compile(r"(?<![A-ZÑ&])[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{3}(?![A-Z0-9])")
 CORREO = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[a-z]{2,})\b")
 

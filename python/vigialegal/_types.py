@@ -258,6 +258,7 @@ class TipoDeDocumento(TypedDict):
     admite_quincena: bool
     admite_semana: NotRequired[bool]
     exige_periodo: bool
+    codigos_externos: list[str]
 
 
 class CodigosDelClienteItem(TypedDict):
@@ -517,12 +518,15 @@ class DocumentoRepse(TypedDict):
             'concepto_faltante',
             'cruce_no_coincide',
             'no_reemplaza_al_valido',
+            'periodo_no_leido',
+            'tipo_no_coincide',
         ]
     ]
     cubrio_su_periodo: NotRequired[bool]
     vigente_hasta: str | None
     trabajador_id: str | None
     clave_externa: str | None
+    codigo_externo: str | None
     contrato_id: str | None
     subido_en: str
     validado_en: str | None

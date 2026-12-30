@@ -31,11 +31,11 @@
     },
     {
       "name": "Webhooks",
-      "description": "Vigía Legal avisa a su sistema cuando algo cambia, sin que usted tenga que sondear. Se configuran en el panel, en Configuración → Integraciones → «Webhook saliente»: una URL HTTPS por instalación y la lista de eventos que quiere recibir. Al crear el endpoint, la pantalla muestra el secreto una sola vez.\n\n### Qué recibe su endpoint\n\nUn `POST` con cuerpo JSON (el sobre de abajo) y tres encabezados: `X-Vigia-Signature`, `X-Vigia-Event-Type` y `X-Vigia-Delivery-Id`.\n\n### Verificar la firma\n\n`X-Vigia-Signature` es `sha256=` seguido del HMAC-SHA256 hexadecimal del **cuerpo crudo**, con el secreto como llave. El secreto se usa como texto, tal como lo muestra la pantalla: no lo decodifique de hexadecimal. Calcúlelo sobre los bytes tal como llegaron, antes de parsear: un `JSON.parse` seguido de `JSON.stringify` cambia los bytes y la firma deja de coincidir. Compare en tiempo constante.\n\nPara probar su implementación: con el secreto `4f1c2b9e8d7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c` y este cuerpo, exactamente así, sin espacios agregados:\n\n```json\n{\"event_id\":\"w8k3m1q7z2p5r9t4v6x0b2nc\",\"event_type\":\"invoice.stage_changed\",\"entity_type\":\"invoice\",\"entity_id\":\"1F1E1D1C-0001-4A1B-9C2D-000000000001\",\"occurred_at\":\"2026-10-07T15:04:05.000Z\",\"data\":{\"etapa\":\"pagada\",\"etapa_anterior\":\"programada\",\"motivos\":[],\"provider_id\":\"p7k2m9q4d1a8b3c6e0g5h2jx\"}}\n```\n\nla firma es:\n\n```\nsha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb\n```\n\n```javascript\nimport { createHmac, timingSafeEqual } from \"node:crypto\";\n\n// «cuerpo» es el cuerpo CRUDO, tal como llegó (Buffer o string), sin parsear\n// ni reformatear: un JSON.parse + JSON.stringify cambia los bytes y la firma.\nexport function firmaValida(cuerpo, encabezado, secreto) {\n  const esperada = \"sha256=\" + createHmac(\"sha256\", secreto).update(cuerpo).digest(\"hex\");\n  return esperada.length === encabezado.length &&\n    timingSafeEqual(Buffer.from(esperada), Buffer.from(encabezado));\n}\n```\n\n```python\nimport hashlib, hmac\n\ndef firma_valida(cuerpo: bytes, encabezado: str, secreto: str) -> bool:\n    esperada = \"sha256=\" + hmac.new(secreto.encode(), cuerpo, hashlib.sha256).hexdigest()\n    return hmac.compare_digest(esperada, encabezado)\n```\n\n### Entrega y reintentos\n\n- Las entregas salen en lotes cada 10 minutos, hasta 25 por corrida. Con la cola al día, un evento llega dentro de los 10 minutos siguientes; si hay más de 25 pendientes, el resto sale en las corridas siguientes. No es tiempo real.\n- Una entrega sin respuesta 2xx en 10 segundos se reintenta: 3 intentos en total, el segundo 1 minuto después del primero y el tercero 5 minutos después del segundo, cada uno en la primera corrida que lo encuentre vencido.\n- La entrega es **al menos una vez**: descarte por `event_id` lo que ya procesó. `X-Vigia-Delivery-Id` se repite en los reintentos de la misma entrega.\n- Una entrega que agotó sus intentos queda «Descartado» en «Últimas entregas» (`dead` en la base) y no se reenvía."
+      "description": "Vigía Legal avisa a su sistema cuando algo cambia, sin que usted tenga que sondear. Se configuran en el panel, en Configuración → Integraciones → «Webhook saliente»: una URL HTTPS por instalación y la lista de eventos que quiere recibir. Al crear el endpoint, la pantalla muestra el secreto una sola vez.\n\n### Qué recibe su endpoint\n\nUn `POST` con cuerpo JSON (el sobre de abajo) y cuatro encabezados: `X-Vigia-Signature-256`, `X-Vigia-Signature` (la firma anterior), `X-Vigia-Event-Type` y `X-Vigia-Delivery-Id`.\n\n### Verificar la firma\n\n`X-Vigia-Signature-256` tiene la forma `t=<segundos>,v1=<hex>`. `t` es la hora de ese intento de entrega, en segundos Unix; cada reintento lleva un `t` nuevo. `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>` (el valor de `t`, un punto y el cuerpo), con el secreto como llave. El secreto se usa como texto, tal como lo muestra la pantalla: no lo decodifique de hexadecimal. Use los bytes del cuerpo tal como llegaron, antes de parsear: un `JSON.parse` seguido de `JSON.stringify` cambia los bytes y la firma deja de coincidir.\n\nAl recibir un aviso:\n\n1. Calcule `v1` y compárela con la recibida en tiempo constante.\n2. Rechace el aviso si |ahora − `t`| > 300 segundos. Mantenga sincronizado el reloj de su servidor.\n3. Deduplique por `X-Vigia-Delivery-Id`: dentro de la tolerancia, una copia del aviso todavía trae una firma válida. Ese encabezado no va firmado, así que descarte además por `event_id`, que va dentro del cuerpo firmado.\n\nPara probar su implementación: con el secreto `4f1c2b9e8d7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c`, `t` igual a `1791385800` y este cuerpo, exactamente así, sin espacios agregados:\n\n```json\n{\"event_id\":\"w8k3m1q7z2p5r9t4v6x0b2nc\",\"event_type\":\"invoice.stage_changed\",\"entity_type\":\"invoice\",\"entity_id\":\"1F1E1D1C-0001-4A1B-9C2D-000000000001\",\"occurred_at\":\"2026-10-07T15:04:05.000Z\",\"data\":{\"etapa\":\"pagada\",\"etapa_anterior\":\"programada\",\"motivos\":[],\"provider_id\":\"p7k2m9q4d1a8b3c6e0g5h2jx\"}}\n```\n\nel encabezado `X-Vigia-Signature-256` es:\n\n```\nt=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35\n```\n\nEl `t` del ejemplo ya está fuera de la tolerancia: al probarlo, pase ese mismo valor como hora actual (el parámetro `ahora`).\n\n```javascript\nimport { createHmac, timingSafeEqual } from \"node:crypto\";\n\nconst TOLERANCIA_SEG = 300;\n\n// «cuerpo» es el cuerpo CRUDO, tal como llegó (Buffer o string), sin parsear\n// ni reformatear: un JSON.parse + JSON.stringify cambia los bytes y la firma.\n// «encabezado» es el valor de X-Vigia-Signature-256.\nexport function firmaValida(cuerpo, encabezado, secreto, ahora = Math.floor(Date.now() / 1000)) {\n  const partes = /^t=([0-9]+),v1=([0-9a-f]{64})$/.exec(encabezado ?? \"\");\n  if (!partes) return false;\n  const [, t, v1] = partes;\n  if (Math.abs(ahora - Number(t)) > TOLERANCIA_SEG) return false;\n  const esperada = createHmac(\"sha256\", secreto).update(t + \".\").update(cuerpo).digest(\"hex\");\n  return timingSafeEqual(Buffer.from(esperada), Buffer.from(v1));\n}\n```\n\n```python\nimport hashlib, hmac, re, time\n\nTOLERANCIA_SEG = 300\n\ndef firma_valida(cuerpo: bytes, encabezado: str, secreto: str, ahora: int | None = None) -> bool:\n    partes = re.fullmatch(r\"t=([0-9]+),v1=([0-9a-f]{64})\", encabezado or \"\")\n    if not partes:\n        return False\n    t, v1 = partes.groups()\n    ahora = int(time.time()) if ahora is None else ahora\n    if abs(ahora - int(t)) > TOLERANCIA_SEG:\n        return False\n    esperada = hmac.new(secreto.encode(), t.encode() + b\".\" + cuerpo, hashlib.sha256).hexdigest()\n    return hmac.compare_digest(esperada, v1)\n```\n\n### La firma anterior\n\n`X-Vigia-Signature` es `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, sin `t`. Se sigue enviando para no interrumpir las integraciones existentes; con el secreto y el cuerpo del ejemplo es:\n\n```\nsha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb\n```\n\nNo lleva marca de tiempo, así que no distingue un aviso nuevo de uno capturado y reenviado. Verifique `X-Vigia-Signature-256` y, cuando ya lo haga, no acepte la anterior como respaldo.\n\n### Entrega y reintentos\n\n- Las entregas salen en lotes cada 10 minutos, hasta 25 por corrida. Con la cola al día, un evento llega dentro de los 10 minutos siguientes; si hay más de 25 pendientes, el resto sale en las corridas siguientes. No es tiempo real.\n- Una entrega sin respuesta 2xx en 10 segundos se reintenta: 3 intentos en total, el segundo 1 minuto después del primero y el tercero 5 minutos después del segundo, cada uno en la primera corrida que lo encuentre vencido.\n- La entrega es **al menos una vez**: descarte por `event_id` lo que ya procesó. `X-Vigia-Delivery-Id` se repite en los reintentos de la misma entrega.\n- Una entrega que agotó sus intentos queda «Descartado» en «Últimas entregas» (`dead` en la base) y no se reenvía."
     },
     {
       "name": "Expediente REPSE",
-      "description": "El catálogo de tipos de documento, la lista de proveedores y los metadatos de cada documento, para sincronizar su ERP **por sondeo**: un ERP en sus instalaciones normalmente no recibe HTTPS entrante, así que pregunta «¿qué cambió desde ayer?» con `actualizado_desde`.\n\n**Los metadatos van sin archivo y sin datos personales.** Ningún documento trae el PDF, el nombre del archivo, las notas de validación ni lo que se extrajo: el motivo de un rechazo o de una revisión viaja en `motivos[]`, como códigos. Las notas pueden nombrar al trabajador, su NSS o su CURP, y por eso no salen.\n\n**El archivo se baja aparte**, con `GET /documents/{id}/archivo` y el alcance `documentos:descargar`: el archivo sí trae datos personales, y por eso `repse:leer` no alcanza. Cada descarga queda en la bitácora con la llave y la IP.\n\n### Estados de un documento\n\n`needs_review` significa que decide una persona y puede tardar días: trátelo como «en espera», no como error.\n\n### Motivos\n\n- `rechazo_tipo_incorrecto`: Una persona lo rechazó: el archivo no corresponde al tipo de documento.\n- `rechazo_periodo_incorrecto`: Una persona lo rechazó: corresponde a otro período.\n- `rechazo_ilegible`: Una persona lo rechazó: el archivo no se puede leer.\n- `rechazo_vencido`: Una persona lo rechazó: la vigencia ya había terminado.\n- `rechazo_rfc_no_coincide`: Una persona lo rechazó: el RFC del documento no es el del proveedor.\n- `rechazo_incompleto`: Una persona lo rechazó: faltan páginas, firmas o sellos.\n- `rechazo_otro`: Una persona lo rechazó por otra razón.\n- `integridad_sospechosa`: El análisis del PDF encontró señales de edición; decide una persona.\n- `autoridad_no_coincide`: Lo que dice el documento no coincide con lo que contestó la autoridad (SAT, IMSS o INFONAVIT).\n- `autoridad_no_reconocida`: La autoridad no reconoce el documento como emitido por ella.\n- `emision_anterior_al_periodo`: Se emitió antes de que empezara el período que dice cubrir.\n- `requiere_revision`: Decide una persona; ningún dato estructurado dice por qué.\n- `no_valido`: La validación lo dio por no válido; ningún dato estructurado dice por qué.\n- `vencido`: Su vigencia terminó.\n- `reemplazado`: Se subió otra versión del mismo tipo y período.\n- `razon_social_difiere`: La razón social del documento no coincide con la registrada del proveedor; decide una persona.\n- `registro_patronal_no_coincide`: El registro patronal del documento no es ninguno de los del proveedor; decide una persona.\n- `periodo_no_coincide`: El documento es de otro período que el pedido (otro mes, bimestre o cuatrimestre, o una fecha de pago anterior); decide una persona.\n- `periodo_fuera_de_presentacion`: El SISUB o el ICSOE se cargó fuera del mes de presentación (enero, mayo o septiembre) o es de otro cuatrimestre que el del mes cargado, y la regla de su empresa lo rechaza: el documento queda rechazado.\n- `concepto_faltante`: El documento no trae el concepto que su empresa exige para este código; decide una persona.\n- `cruce_no_coincide`: No coincide con otro documento del mismo período (línea de captura, importe o número de operación); decide una persona.\n- `no_reemplaza_al_valido`: Ya hay un documento válido vigente de este tipo y período y la subida no pidió reemplazarlo («reemplazar»): el válido sigue contando y esta versión la decide una persona.\n\n### Errores\n\nEstas rutas responden los errores con la forma `{ \"error\": { \"code\", \"message\", \"param\" }, \"request_id\" }` y el encabezado `X-Request-Id` en toda respuesta. Rutee por `code`; el `message` puede cambiar. La puerta (401, 403, 429) conserva la forma de siempre (`{ \"error\": \"alcance_insuficiente\", … }`), con el mismo encabezado."
+      "description": "El catálogo de tipos de documento, la lista de proveedores y los metadatos de cada documento, para sincronizar su ERP **por sondeo**: un ERP en sus instalaciones normalmente no recibe HTTPS entrante, así que pregunta «¿qué cambió desde ayer?» con `actualizado_desde`.\n\n**Los metadatos van sin archivo y sin datos personales.** Ningún documento trae el PDF, el nombre del archivo, las notas de validación ni lo que se extrajo: el motivo de un rechazo o de una revisión viaja en `motivos[]`, como códigos. Las notas pueden nombrar al trabajador, su NSS o su CURP, y por eso no salen.\n\n**El archivo se baja aparte**, con `GET /documents/{id}/archivo` y el alcance `documentos:descargar`: el archivo sí trae datos personales, y por eso `repse:leer` no alcanza. Cada descarga queda en la bitácora con la llave y la IP.\n\n### Estados de un documento\n\n`needs_review` significa que decide una persona y puede tardar días: trátelo como «en espera», no como error.\n\n### Motivos\n\n- `rechazo_tipo_incorrecto`: Una persona lo rechazó: el archivo no corresponde al tipo de documento.\n- `rechazo_periodo_incorrecto`: Una persona lo rechazó: corresponde a otro período.\n- `rechazo_ilegible`: Una persona lo rechazó: el archivo no se puede leer.\n- `rechazo_vencido`: Una persona lo rechazó: la vigencia ya había terminado.\n- `rechazo_rfc_no_coincide`: Una persona lo rechazó: el RFC del documento no es el del proveedor.\n- `rechazo_incompleto`: Una persona lo rechazó: faltan páginas, firmas o sellos.\n- `rechazo_otro`: Una persona lo rechazó por otra razón.\n- `integridad_sospechosa`: El análisis del PDF encontró señales de edición; decide una persona.\n- `autoridad_no_coincide`: Lo que dice el documento no coincide con lo que contestó la autoridad (SAT, IMSS o INFONAVIT).\n- `autoridad_no_reconocida`: La autoridad no reconoce el documento como emitido por ella.\n- `emision_anterior_al_periodo`: Se emitió antes de que empezara el período que dice cubrir.\n- `requiere_revision`: Decide una persona; ningún dato estructurado dice por qué.\n- `no_valido`: La validación lo dio por no válido; ningún dato estructurado dice por qué.\n- `vencido`: Su vigencia terminó.\n- `reemplazado`: Se subió otra versión del mismo tipo y período.\n- `razon_social_difiere`: La razón social del documento no coincide con la registrada del proveedor; decide una persona.\n- `registro_patronal_no_coincide`: El registro patronal del documento no es ninguno de los del proveedor; decide una persona.\n- `periodo_no_coincide`: El documento es de otro período que el pedido (otro mes, bimestre o cuatrimestre, o una fecha de pago anterior); decide una persona.\n- `periodo_fuera_de_presentacion`: El SISUB o el ICSOE se cargó fuera del mes de presentación (enero, mayo o septiembre) o es de otro cuatrimestre que el del mes cargado, y la regla de su empresa lo rechaza: el documento queda rechazado.\n- `concepto_faltante`: El documento no trae el concepto que su empresa exige para este código; decide una persona.\n- `cruce_no_coincide`: No coincide con otro documento del mismo período (línea de captura, importe o número de operación); decide una persona.\n- `no_reemplaza_al_valido`: Ya hay un documento válido vigente de este tipo y período y la subida no pidió reemplazarlo («reemplazar»): el válido sigue contando y esta versión la decide una persona.\n- `periodo_no_leido`: No se pudo leer el período del documento (o la fecha de pago del recibo), y sin él no se puede confirmar que sea el pedido; decide una persona.\n- `tipo_no_coincide`: El documento parece ser de otro tipo que el cargado, o no se pudo confirmar que sea del tipo cargado; decide una persona.\n\n### Errores\n\nEstas rutas responden los errores con la forma `{ \"error\": { \"code\", \"message\", \"param\" }, \"request_id\" }` y el encabezado `X-Request-Id` en toda respuesta. Rutee por `code`; el `message` puede cambiar. La puerta (401, 403, 429) conserva la forma de siempre (`{ \"error\": \"alcance_insuficiente\", … }`), con el mismo encabezado."
     }
   ],
   "x-tagGroups": [
@@ -857,7 +857,8 @@
                       "obligatorio": true,
                       "vigencia_dias": null,
                       "admite_quincena": false,
-                      "admite_semana": false
+                      "admite_semana": false,
+                      "codigos_externos": []
                     },
                     {
                       "codigo": "CFDI_NOMINA",
@@ -884,7 +885,8 @@
                       "obligatorio": true,
                       "vigencia_dias": null,
                       "admite_quincena": true,
-                      "admite_semana": true
+                      "admite_semana": true,
+                      "codigos_externos": []
                     },
                     {
                       "codigo": "OPINION_SAT",
@@ -911,7 +913,8 @@
                       "obligatorio": true,
                       "vigencia_dias": 30,
                       "admite_quincena": false,
-                      "admite_semana": false
+                      "admite_semana": false,
+                      "codigos_externos": []
                     },
                     {
                       "codigo": "REGISTRO_REPSE",
@@ -925,7 +928,8 @@
                       "obligatorio": true,
                       "vigencia_dias": null,
                       "admite_quincena": false,
-                      "admite_semana": false
+                      "admite_semana": false,
+                      "codigos_externos": []
                     }
                   ],
                   "periodo": {
@@ -1418,7 +1422,7 @@
                 "$ref": "#/components/schemas/AltaDeProveedor"
               },
               "example": {
-                "rfc": "AAA010101AAA",
+                "rfc": "CCC030303CCC",
                 "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
                 "numero_repse": "AR12345/2024",
                 "vigencia_repse": "2027-06-30",
@@ -1454,7 +1458,7 @@
                   "$ref": "#/components/schemas/ProveedorDadoDeAlta"
                 },
                 "example": {
-                  "rfc": "AAA010101AAA",
+                  "rfc": "CCC030303CCC",
                   "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
                   "estado": "onboarding",
                   "semaforo": null,
@@ -1619,11 +1623,11 @@
                 "example": {
                   "proveedor": {
                     "id": "prov_ejemplo_existente",
-                    "rfc": "AAA010101AAA"
+                    "rfc": "CCC030303CCC"
                   },
                   "error": {
                     "code": "proveedor_existe",
-                    "message": "Ya hay un proveedor con el RFC AAA010101AAA.",
+                    "message": "Ya hay un proveedor con el RFC CCC030303CCC.",
                     "param": "rfc"
                   },
                   "request_id": "req_8kLq2vR7xN1cT5mB0wZ3pJ6a"
@@ -1759,7 +1763,7 @@
           {
             "lang": "cURL",
             "label": "curl",
-            "source": "curl -X POST \"https://app.vigialegal.mx/api/v1/providers\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 2b0d7c1e-8f3a-4e52-a1d9-5c6e7f8a9b10\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"rfc\": \"AAA010101AAA\",\n  \"razon_social\": \"Servicios Integrales del Norte, S.A. de C.V.\",\n  \"numero_repse\": \"AR12345/2024\",\n  \"vigencia_repse\": \"2027-06-30\",\n  \"registro_patronal\": \"Y5412345109\",\n  \"direccion_fiscal\": \"Av. Constitución 100, Monterrey, N.L., C.P. 64000\",\n  \"contacto_nombre\": \"María Treviño\",\n  \"contacto_correo\": \"cumplimiento@ejemplo.mx\",\n  \"contacto_telefono\": \"8180001234\"\n}'"
+            "source": "curl -X POST \"https://app.vigialegal.mx/api/v1/providers\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 2b0d7c1e-8f3a-4e52-a1d9-5c6e7f8a9b10\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"rfc\": \"CCC030303CCC\",\n  \"razon_social\": \"Servicios Integrales del Norte, S.A. de C.V.\",\n  \"numero_repse\": \"AR12345/2024\",\n  \"vigencia_repse\": \"2027-06-30\",\n  \"registro_patronal\": \"Y5412345109\",\n  \"direccion_fiscal\": \"Av. Constitución 100, Monterrey, N.L., C.P. 64000\",\n  \"contacto_nombre\": \"María Treviño\",\n  \"contacto_correo\": \"cumplimiento@ejemplo.mx\",\n  \"contacto_telefono\": \"8180001234\"\n}'"
           }
         ]
       }
@@ -1809,7 +1813,7 @@
               "example": {
                 "proveedores": [
                   {
-                    "rfc": "CCC030303CCC",
+                    "rfc": "AAA010101AAA",
                     "razon_social": "Mantenimiento Industrial del Bajío, S.A. de C.V.",
                     "contacto_nombre": "Jorge Ramírez",
                     "contacto_correo": "jorge.ramirez@ejemplo.mx"
@@ -1822,7 +1826,7 @@
                   },
                   {
                     "rfc": "XAXX010101000",
-                    "razon_social": "Limpieza Industrial Monterrey, S.A. de C.V.",
+                    "razon_social": "Pedro Salinas Garza",
                     "contacto_nombre": "Pedro Salinas",
                     "contacto_correo": "pedro.salinas"
                   }
@@ -1861,7 +1865,7 @@
                   "resultados": [
                     {
                       "indice": 0,
-                      "rfc": "CCC030303CCC",
+                      "rfc": "AAA010101AAA",
                       "resultado": "creado",
                       "id": "prov_ejemplo_nuevo"
                     },
@@ -2192,7 +2196,7 @@
             "description": "El RFC del proveedor.",
             "schema": {
               "type": "string",
-              "example": "AAA010101AAA"
+              "example": "CCC030303CCC"
             }
           }
         ],
@@ -2213,7 +2217,7 @@
                   "contratos": [
                     {
                       "id": "ctr_ejemplo_0042",
-                      "numero": "CT-0042",
+                      "numero": "C-0042",
                       "descripcion": "Servicio de mantenimiento de planta",
                       "tipo_servicio": "mantenimiento",
                       "registro_patronal": "D15-59690-10-5",
@@ -2387,7 +2391,7 @@
           {
             "lang": "cURL",
             "label": "curl",
-            "source": "curl \"https://app.vigialegal.mx/api/v1/providers/AAA010101AAA/contratos\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\""
+            "source": "curl \"https://app.vigialegal.mx/api/v1/providers/CCC030303CCC/contratos\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\""
           }
         ]
       }
@@ -2400,7 +2404,7 @@
         "operationId": "guardarContratoPorNumero",
         "summary": "Guardar el contrato de un proveedor, por su número",
         "x-alcance": "proveedores:escribir",
-        "description": "Da de alta o actualiza el contrato de un proveedor identificado por su **número** (el de su ERP), sin guardar ningún id de Vigía Legal.\n\n**Es un PUT por número:** la primera vez crea el contrato (**201**); las siguientes lo **actualizan** (**200**) y solo cambian los campos que el cuerpo trae: lo demás (la obra SIROC, el responsable, el monto) se conserva. El número se recorta: `\" CT-0042 \"` es el mismo contrato que `CT-0042`. Dos `PUT` simultáneos con el mismo número terminan en un solo contrato, nunca en un error.\n\n**Para crearlo** hacen falta `descripcion` y `fecha_inicio` (400 con ese `param` si faltan). Un `tipo_servicio` que no está en el catálogo, un `registro_patronal` cuyo dígito verificador no cuadra o una `fecha_fin` anterior al inicio son un 400 con su `param`.\n\n**Con las órdenes de compra:** al crear el contrato, las órdenes del proveedor con ese mismo número que no tenían contrato quedan vinculadas con él (`ordenes_de_compra` en la respuesta).\n\n**`Idempotency-Key` es obligatorio**, como en toda escritura: con la misma clave y el mismo cuerpo recibe la misma respuesta (con `Idempotent-Replayed: true`). Un 400 o un 404 no consumen la clave.\n\nRequiere el alcance `proveedores:escribir`.",
+        "description": "Da de alta o actualiza el contrato de un proveedor identificado por su **número** (el de su ERP), sin guardar ningún id de Vigía Legal.\n\n**Es un PUT por número:** la primera vez crea el contrato (**201**); las siguientes lo **actualizan** (**200**) y solo cambian los campos que el cuerpo trae: lo demás (la obra SIROC, el responsable, el monto) se conserva. El número se recorta: `\" C-0042 \"` es el mismo contrato que `C-0042`. Dos `PUT` simultáneos con el mismo número terminan en un solo contrato, nunca en un error.\n\n**Para crearlo** hacen falta `descripcion` y `fecha_inicio` (400 con ese `param` si faltan). Un `tipo_servicio` que no está en el catálogo, un `registro_patronal` cuyo dígito verificador no cuadra o una `fecha_fin` anterior al inicio son un 400 con su `param`.\n\n**Con las órdenes de compra:** al crear el contrato, las órdenes del proveedor con ese mismo número que no tenían contrato quedan vinculadas con él (`ordenes_de_compra` en la respuesta).\n\n**`Idempotency-Key` es obligatorio**, como en toda escritura: con la misma clave y el mismo cuerpo recibe la misma respuesta (con `Idempotent-Replayed: true`). Un 400 o un 404 no consumen la clave.\n\nRequiere el alcance `proveedores:escribir`.",
         "parameters": [
           {
             "name": "rfc",
@@ -2409,7 +2413,7 @@
             "description": "El RFC del proveedor.",
             "schema": {
               "type": "string",
-              "example": "AAA010101AAA"
+              "example": "CCC030303CCC"
             }
           },
           {
@@ -2420,7 +2424,7 @@
             "schema": {
               "type": "string",
               "maxLength": 64,
-              "example": "CT-0042"
+              "example": "C-0042"
             }
           },
           {
@@ -2478,7 +2482,7 @@
                 },
                 "example": {
                   "id": "ctr_ejemplo_0042",
-                  "numero": "CT-0042",
+                  "numero": "C-0042",
                   "descripcion": "Servicio de mantenimiento de planta",
                   "tipo_servicio": "mantenimiento",
                   "registro_patronal": "D15-59690-10-5",
@@ -2508,7 +2512,7 @@
                 },
                 "example": {
                   "id": "ctr_ejemplo_0042",
-                  "numero": "CT-0042",
+                  "numero": "C-0042",
                   "descripcion": "Servicio de mantenimiento de planta",
                   "tipo_servicio": "mantenimiento",
                   "registro_patronal": "D15-59690-10-5",
@@ -2786,7 +2790,7 @@
           {
             "lang": "cURL",
             "label": "curl",
-            "source": "curl -X PUT \"https://app.vigialegal.mx/api/v1/providers/AAA010101AAA/contratos/CT-0042\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 5d1e8a37-2c4b-4f60-9a13-7b8c0d2e4f61\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"descripcion\": \"Servicio de mantenimiento de planta\",\n  \"tipo_servicio\": \"mantenimiento\",\n  \"fecha_inicio\": \"2026-01-01\",\n  \"fecha_fin\": \"2026-12-31\",\n  \"registro_patronal\": \"D15-59690-10-5\",\n  \"monto\": 1250000,\n  \"moneda\": \"MXN\"\n}'"
+            "source": "curl -X PUT \"https://app.vigialegal.mx/api/v1/providers/CCC030303CCC/contratos/C-0042\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 5d1e8a37-2c4b-4f60-9a13-7b8c0d2e4f61\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"descripcion\": \"Servicio de mantenimiento de planta\",\n  \"tipo_servicio\": \"mantenimiento\",\n  \"fecha_inicio\": \"2026-01-01\",\n  \"fecha_fin\": \"2026-12-31\",\n  \"registro_patronal\": \"D15-59690-10-5\",\n  \"monto\": 1250000,\n  \"moneda\": \"MXN\"\n}'"
           }
         ]
       }
@@ -2815,7 +2819,7 @@
             "name": "tipo",
             "in": "query",
             "required": false,
-            "description": "Un `codigo` de `GET /api/v1/document-types` o un código de su empresa de `codigos_del_cliente` (por ejemplo `03`): con un código de su empresa trae los documentos de su tipo cuya `clave_externa` es esa clave o la lleva con parte (`03`, `03_1`). Un tipo del catálogo desactivado en su instancia contesta la lista igual y agrega el aviso `tipo_desactivado` en `avisos`.",
+            "description": "Un `codigo` de `GET /api/v1/document-types` o un código de su empresa de `codigos_del_cliente` (por ejemplo `03`): con un código de su empresa trae solo los documentos que se subieron con esa clave en `clave_externa`, o con parte (`03`, `03_1`): para filtrar por su código, suba el documento con `clave_externa`. Un tipo del catálogo desactivado en su instancia contesta la lista igual y agrega el aviso `tipo_desactivado` en `avisos`.",
             "schema": {
               "type": "string",
               "example": "OPINION_SAT"
@@ -2922,6 +2926,7 @@
                       "vigente_hasta": "2026-09-03T16:03:10.551208Z",
                       "trabajador_id": null,
                       "clave_externa": null,
+                      "codigo_externo": null,
                       "contrato_id": null,
                       "subido_en": "2026-08-04T16:02:44.120934Z",
                       "validado_en": "2026-08-04T16:03:10.551208Z",
@@ -2939,6 +2944,7 @@
                       "vigente_hasta": "2026-10-03T15:21:02.117004Z",
                       "trabajador_id": null,
                       "clave_externa": null,
+                      "codigo_externo": null,
                       "contrato_id": null,
                       "subido_en": "2026-09-03T15:20:11.482913Z",
                       "validado_en": "2026-09-03T15:21:02.117004Z",
@@ -3158,7 +3164,7 @@
         "operationId": "subirDocumentoRepse",
         "summary": "Subir un documento al expediente",
         "x-alcance": "documentos:escribir",
-        "description": "Sube UN documento al expediente del proveedor: `multipart/form-data` con el archivo y sus datos (hasta 4 MB), o `application/json` para confirmar un archivo de hasta 25 MB subido en dos pasos (vea «Archivos de más de 4 MB» en `POST /providers/{rfc}/documents/subidas`). Responde **202** con el documento, en `processing` (o `pending` si su instancia no valida con IA); el veredicto llega después. Sígalo con `GET /api/v1/documents/{id}` cada 30 a 60 segundos, o con el sondeo de `GET /providers/{rfc}/documents?actualizado_desde=`.\n\n**Pasa por el mismo clasificador y el mismo validador que la subida desde el panel.** Un documento subido por API no tiene un camino propio a `valid`: termina en `valid`, `invalid` o `needs_review` por las mismas reglas. `needs_review` significa que decide una persona y puede tardar días: trátelo como «en espera», no como error. Un CFDI de nómina en XML se valida en el momento (sale ya `valid` o `invalid`; `needs_review` si ya hay un válido vigente y no mandó `reemplazar`). Si la instalación encendió «CFDI de nómina cancelado queda inválido» (viene apagado), un CFDI que el SAT reporta cancelado pasa a `invalid` unos minutos después de la respuesta: vuelva a leer el documento. Un SAT que no responde nunca invalida.\n\nUna versión nueva del mismo tipo y período (y del mismo trabajador, si aplica) **reemplaza** a la anterior, que pasa a `superseded`. **Salvo que la anterior sea un documento válido y vigente (`valid`):** ese sigue contando y la nueva no lo apaga. La versión nueva se guarda y se lee igual (202, como siempre), pero no llega a `valid` sola: si está bien, queda en `needs_review` con el motivo `no_reemplaza_al_valido` hasta que una persona la apruebe (en el panel o con `PATCH /api/v1/documents/{id}`, alcance `documentos:decidir`), y al aprobarla la anterior pasa a `superseded`. Lo mismo vale para un CFDI de nómina en XML: en vez de salir `valid`, sale `needs_review`. Si la nueva sale `invalid`, o `needs_review` por otra causa, el válido anterior sigue contando y `motivos` trae esa causa. Solo se protege un documento `valid` y vigente: uno `pending`, `processing`, `needs_review`, `invalid` o `expired` se reemplaza como siempre.\n\n**Para reemplazar el válido desde la subida, mande `reemplazar=true`.** El anterior pasa a `superseded` en el momento del alta, antes de que la nueva se valide: si sale `invalid` o `needs_review`, el período queda sin documento válido hasta que se corrija. En los acuses del SIROC y en el comprobante del SUA, el anterior se apaga después de leer la nueva, si queda `valid` o `needs_review`; si sale `invalid`, el anterior sigue. Con la validación automática apagada, el comprobante del SUA también se reemplaza al registrar. Úselo solo cuando su sistema sabe que el archivo nuevo sustituye al anterior.\n\n**Aviso para quien reenvía.** Antes, volver a subir el mismo tipo y período reemplazaba siempre al documento anterior, aunque estuviera válido. Ahora no: si su sistema reenvía el archivo (una corrección, un reintento con otra `Idempotency-Key`), el válido sigue contando y la versión nueva espera a una persona. El cambio es compatible: la respuesta tiene la misma forma, no trae campos nuevos y `reemplazar` es opcional. Quien necesite el comportamiento anterior manda `reemplazar=true`; quien no, no tiene que cambiar nada, pero conviene que lea `motivos` en `GET /api/v1/documents/{id}` para detectar `no_reemplaza_al_valido`. Mientras la versión nueva espera, el cumplimiento del proveedor lo sigue dando el documento válido.\n\n**Campos:**\n- `archivo`: PDF, JPG o PNG (o el XML del CFDI de nómina, el XLSX del listado de CFDI de nóminas o el .SUA del archivo de pago del SUA), hasta 4 MB. Se juzga por su contenido: la extensión y el tipo declarado tienen que coincidir con los bytes. Un XLSX (bytes de ZIP y nombre «….xlsx») solo se acepta en los tipos que lo aceptan (por ejemplo, `LISTADO_CFDI_NOMINAS`): no se lee de forma automática y queda en `needs_review`; en cualquier otro tipo da 400 `archivo_invalido`. Un documento propio del cliente (el perfil documental de la instancia define sus formatos) nunca llega a `valid`: queda en `needs_review` con la nota «Documento propio del cliente: revisión humana».\n- `tipo`: un `codigo` de `GET /api/v1/document-types`, o un código de su empresa de `codigos_del_cliente` (por ejemplo `03`). Con un código de su empresa el documento queda con esa clave en `clave_externa`. Si el código apunta a un tipo que no está activo en la instancia, 400 `parametro_invalido` en `tipo`. Si el nombre del archivo sigue la nomenclatura de su empresa (vea abajo), puede omitirlo.\n- `parte`: opcional, entero de 1 a 99. Solo con un código de su empresa: `04` + `parte=1` queda como `04_1`. Con un código de Vigía Legal da 400 en `parte`.\n- `periodo`: `YYYY-MM`, o `YYYY-MM-Qn` (quincena) o `YYYY-MM-Sdd` (semana) en los tipos con `admite_quincena` y `admite_semana`. La semana son siete días corridos y `dd` es su cuarto día, que tiene que existir en el mes de `YYYY-MM`: del 28 de septiembre al 4 de octubre es `2026-10-S01`. **Opcional en los tipos con `exige_periodo: false`** (los iniciales: acta, registro REPSE, contrato…): sin él se toma el mes de hoy en hora de Ciudad de México; en los demás es obligatorio. El mes tiene que estar en `meses_en_que_se_exige` del tipo: un bimestral va con el mes par que cierra el bimestre, un cuatrimestral con enero, mayo o septiembre. Otro mes da 400 `parametro_invalido`. En los tipos con `admite_quincena` (el CFDI de nómina) la quincena o la semana es obligatoria: el mes a secas (`YYYY-MM`) da 400 `parametro_invalido` con `param: \"periodo\"`, porque sin quincena ni semana el recibo no aparece en la matriz de trabajadores ni en el semáforo y la segunda quincena reemplazaría a la primera. Ningún tipo acepta un mes posterior al mes en curso (hora de Ciudad de México), tampoco los de `exige_periodo: false` cuando mandan `periodo`: 400 `parametro_invalido` con `param: \"periodo\"`.\n- `empleado`: obligatorio en los tipos de ámbito `trabajador` y prohibido en los de `empresa`. Es el `trabajador_id`, y tiene que ser un trabajador de ESTE proveedor. **Excepción: el XML de un CFDI de nómina (`CFDI_NOMINA`) puede ir sin `empleado`.** El trabajador sale del receptor del CFDI: se busca entre los de ESTE proveedor por RFC, CURP o NSS y, si no existe, se da de alta con los datos del receptor (cifrados) y la bitácora lo anota con origen «cfdi». Solo procede si el XML es un CFDI de nómina (`TipoDeComprobante` N con el complemento de nómina; una factura de ingreso u otro comprobante da 400 `archivo_invalido` y no se da de alta a nadie) y si el RFC del emisor es el del proveedor de la ruta: si no, 400 `cfdi_emisor_no_coincide`. Si el CFDI no trae RFC, CURP ni NSS del receptor, o estos coinciden con dos trabajadores distintos, 400 `parametro_invalido` en `empleado`. Un PDF de nómina sigue pidiendo `empleado`. Los pagos SIPARE (`PAGO_IMSS`, `PAGO_INFONAVIT`) y las cédulas (`COMPROBANTE_SUA`, `CEDULA_BIMESTRAL_INFONAVIT`) son de `empresa`: una por registro patronal, sin `empleado`.\n- `contrato`: opcional. Un contrato de ESTE proveedor.\n- `reemplazar`: opcional, `true` o `false` (omisión: `false`; en multipart, el texto «true» o «false»). Con `true`, la versión nueva reemplaza en el acto al documento válido vigente, que deja de contar mientras se valida la nueva. Sin un válido vigente no hace nada. Otro valor da 400 `parametro_invalido` con `param: \"reemplazar\"`. En la subida en dos pasos va en la confirmación (paso 3), no en la autorización: en el paso 1 no se lee. Mandarlo en `true` con una `Idempotency-Key` que ya se usó sin él es otro pedido: 422 `idempotency_key_reutilizada`.\n\n**Nomenclatura del archivo.** Si la instancia tiene códigos de su empresa (`codigos_del_cliente`) y el nombre del archivo sigue `CC_RFC_MMMAA[_n].ext` (por ejemplo `03_AAA010101AAA_SEP26.pdf` o `04_AAA010101AAA_SEP26_2.pdf`), la subida toma del nombre el `tipo` (`CC`, un código de su empresa), el `periodo` (`MMM` de ENE a DIC y `AA` de dos dígitos: SEP26 es `2026-09`) y la `parte` (`_n`) cuando usted no los manda. El CFDI de nómina sigue `19_<NOMBRE><n>_MMMAA.xml`, donde `n` es la quincena: `19_PEREZ LOPEZ JUAN01_SEP26.xml` es `2026-09-Q1`. Reglas:\n- Si manda `tipo`, `periodo` o `parte` y contradicen al nombre, o si el RFC del nombre no es el del proveedor de la ruta, responde 400 `nomenclatura_no_coincide` y `param` nombra el campo (`tipo`, `periodo`, `parte` o `archivo`). Lo que el nombre no dice no contradice nada.\n- En los tipos sin período (`exige_periodo: false`, como el acta y el registro REPSE) el mes del nombre se ignora.\n- En el CFDI de nómina el nombre dice la quincena, así que el `periodo` que mande lleva `-Qn` (o la semana `-Sdd` del mismo mes, que el nombre no puede decir): con `19_PEREZ LOPEZ JUAN01_SEP26.xml` es `2026-09-Q1`. El mes a secas (`2026-09`) no coincide y da 400 `nomenclatura_no_coincide` en `periodo`; omita el campo y se toma del nombre.\n- Un nombre que no sigue el patrón, o un código que no es de su empresa, no cambia nada: la subida se comporta como si no hubiera nombre. Sin códigos de su empresa en la instancia, la nomenclatura no aplica.\n- La forma del nombre la define el perfil documental de su instancia; con un perfil de ejemplo es `CC_RFC_MMMAA[_n]`. Si el perfil la marca como obligatoria, un nombre que no la sigue, o con un código que no es de su empresa, es 400 `nomenclatura_no_coincide` con `param: \"archivo\"` (`nombre_archivo` en la subida en dos pasos).\n- Rige igual en la subida en dos pasos, sobre `nombre_archivo`.\n\n**`Idempotency-Key` es obligatorio.** Mande un valor único por operación (un UUID) y repítalo tal cual si reintenta: con el mismo pedido recibe la misma respuesta (con `Idempotent-Replayed: true`) y no se duplica el documento. La clave es de su empresa, no de la llave: sirve aunque rote la llave entre un intento y otro. Vale 24 horas. Un error de validación (400, 404) no la consume.\n\n**Topes:** 60 subidas por minuto por llave y 1,000 por día para su empresa (ventana móvil de 24 h), además de los topes generales. Para cargar un histórico grande, escriba a soporte.\n\nRequiere el alcance `documentos:escribir`.\n\nTambién la ejerce una llave de publicación (`proveedor:publicar`), pero solo sobre el RFC para el que se emitió: con otro RFC responde 403 «rfc_no_autorizado», exista o no ese RFC en su instancia.",
+        "description": "Sube UN documento al expediente del proveedor: `multipart/form-data` con el archivo y sus datos (hasta 4 MB), o `application/json` para confirmar un archivo de hasta 25 MB subido en dos pasos (vea «Archivos de más de 4 MB» en `POST /providers/{rfc}/documents/subidas`). Responde **202** con el documento, en `processing` (o `pending` si su instancia no valida con IA); el veredicto llega después. Sígalo con `GET /api/v1/documents/{id}` cada 30 a 60 segundos, o con el sondeo de `GET /providers/{rfc}/documents?actualizado_desde=`.\n\n**Pasa por el mismo clasificador y el mismo validador que la subida desde el panel.** Un documento subido por API no tiene un camino propio a `valid`: termina en `valid`, `invalid` o `needs_review` por las mismas reglas. `needs_review` significa que decide una persona y puede tardar días: trátelo como «en espera», no como error. Un CFDI de nómina en XML se valida en el momento (sale ya `valid` o `invalid`; `needs_review` si ya hay un válido vigente y no mandó `reemplazar`). Si la instalación encendió «CFDI de nómina cancelado queda inválido» (viene apagado), un CFDI que el SAT reporta cancelado pasa a `invalid` unos minutos después de la respuesta: vuelva a leer el documento. Un SAT que no responde nunca invalida.\n\nUna versión nueva del mismo tipo y período (y del mismo trabajador, si aplica) **reemplaza** a la anterior, que pasa a `superseded`. **Salvo que la anterior sea un documento válido y vigente (`valid`):** ese sigue contando y la nueva no lo apaga. La versión nueva se guarda y se lee igual (202, como siempre), pero no llega a `valid` sola: si está bien, queda en `needs_review` con el motivo `no_reemplaza_al_valido` hasta que una persona la apruebe (en el panel o con `PATCH /api/v1/documents/{id}`, alcance `documentos:decidir`), y al aprobarla la anterior pasa a `superseded`. Lo mismo vale para un CFDI de nómina en XML: en vez de salir `valid`, sale `needs_review`. Si la nueva sale `invalid`, o `needs_review` por otra causa, el válido anterior sigue contando y `motivos` trae esa causa. Solo se protege un documento `valid` y vigente: uno `pending`, `processing`, `needs_review`, `invalid` o `expired` se reemplaza como siempre.\n\n**Para reemplazar el válido desde la subida, mande `reemplazar=true`.** El anterior pasa a `superseded` en el momento del alta, antes de que la nueva se valide: si sale `invalid` o `needs_review`, el período queda sin documento válido hasta que se corrija. En los acuses del SIROC y en el comprobante del SUA, el anterior se apaga después de leer la nueva, si queda `valid` o `needs_review`; si sale `invalid`, el anterior sigue. Con la validación automática apagada, el comprobante del SUA también se reemplaza al registrar. Úselo solo cuando su sistema sabe que el archivo nuevo sustituye al anterior.\n\n**Aviso para quien reenvía.** Antes, volver a subir el mismo tipo y período reemplazaba siempre al documento anterior, aunque estuviera válido. Ahora no: si su sistema reenvía el archivo (una corrección, un reintento con otra `Idempotency-Key`), el válido sigue contando y la versión nueva espera a una persona. El cambio es compatible: la respuesta tiene la misma forma, no trae campos nuevos y `reemplazar` es opcional. Quien necesite el comportamiento anterior manda `reemplazar=true`; quien no, no tiene que cambiar nada, pero conviene que lea `motivos` en `GET /api/v1/documents/{id}` para detectar `no_reemplaza_al_valido`. Mientras la versión nueva espera, el cumplimiento del proveedor lo sigue dando el documento válido.\n\n**Campos:**\n- `archivo`: PDF, JPG o PNG (o el XML del CFDI de nómina, el XLSX del listado de CFDI de nóminas o el .SUA del archivo de pago del SUA), hasta 4 MB. Se juzga por su contenido: la extensión y el tipo declarado tienen que coincidir con los bytes. Un XLSX (bytes de ZIP y nombre «….xlsx») solo se acepta en los tipos que lo aceptan (por ejemplo, `LISTADO_CFDI_NOMINAS`): no se lee de forma automática y queda en `needs_review`; en cualquier otro tipo da 400 `archivo_invalido`. Un documento propio del cliente (el perfil documental de la instancia define sus formatos) nunca llega a `valid`: queda en `needs_review` con la nota «Documento propio del cliente: revisión humana».\n- `tipo`: un `codigo` de `GET /api/v1/document-types`, o un código de su empresa de `codigos_del_cliente` (por ejemplo `03`). Con un código de su empresa el documento queda con esa clave en `clave_externa`. Si el código apunta a un tipo que no está activo en la instancia, 400 `parametro_invalido` en `tipo`. Si el perfil documental de su empresa exige por código (`exigirPorCodigo`), un tipo con varios códigos —por ejemplo los de la declaración de sueldos: `11`, `12` y `15`— se sube siempre con el código de su empresa: con el código de Vigía Legal (`DECLARACION_SAT_SUELDOS`) da 400 `parametro_invalido` en `tipo`, y el mensaje dice cuáles códigos acepta. Si el nombre del archivo sigue la nomenclatura de su empresa (vea abajo), puede omitirlo.\n- `parte`: opcional, entero de 1 a 99. Solo con un código de su empresa: `04` + `parte=1` queda como `04_1`. Con un código de Vigía Legal da 400 en `parte`.\n- `periodo`: `YYYY-MM`, o `YYYY-MM-Qn` (quincena) o `YYYY-MM-Sdd` (semana) en los tipos con `admite_quincena` y `admite_semana`. La semana son siete días corridos y `dd` es su cuarto día, que tiene que existir en el mes de `YYYY-MM`: del 28 de septiembre al 4 de octubre es `2026-10-S01`. **Opcional en los tipos con `exige_periodo: false`** (los iniciales: acta, registro REPSE, contrato…): sin él se toma el mes de hoy en hora de Ciudad de México; en los demás es obligatorio. El mes tiene que estar en `meses_en_que_se_exige` del tipo: un bimestral va con el mes par que cierra el bimestre, un cuatrimestral con enero, mayo o septiembre. Otro mes da 400 `parametro_invalido`. En los tipos con `admite_quincena` (el CFDI de nómina) la quincena o la semana es obligatoria: el mes a secas (`YYYY-MM`) da 400 `parametro_invalido` con `param: \"periodo\"`, porque sin quincena ni semana el recibo no aparece en la matriz de trabajadores ni en el semáforo y la segunda quincena reemplazaría a la primera. Ningún tipo acepta un mes posterior al mes en curso (hora de Ciudad de México), tampoco los de `exige_periodo: false` cuando mandan `periodo`: 400 `parametro_invalido` con `param: \"periodo\"`.\n- `empleado`: obligatorio en los tipos de ámbito `trabajador` y prohibido en los de `empresa`. Es el `trabajador_id`, y tiene que ser un trabajador de ESTE proveedor. **Excepción: el XML de un CFDI de nómina (`CFDI_NOMINA`) puede ir sin `empleado`.** El trabajador sale del receptor del CFDI: se busca entre los de ESTE proveedor por RFC, CURP o NSS y, si no existe, se da de alta con los datos del receptor (cifrados) y la bitácora lo anota con origen «cfdi». Solo procede si el XML es un CFDI de nómina (`TipoDeComprobante` N con el complemento de nómina; una factura de ingreso u otro comprobante da 400 `archivo_invalido` y no se da de alta a nadie) y si el RFC del emisor es el del proveedor de la ruta: si no, 400 `cfdi_emisor_no_coincide`. Si el CFDI no trae RFC, CURP ni NSS del receptor, o estos coinciden con dos trabajadores distintos, 400 `parametro_invalido` en `empleado`. Un PDF de nómina sigue pidiendo `empleado`. Los pagos SIPARE (`PAGO_IMSS`, `PAGO_INFONAVIT`) y las cédulas (`COMPROBANTE_SUA`, `CEDULA_BIMESTRAL_INFONAVIT`) son de `empresa`: una por registro patronal, sin `empleado`.\n- `contrato`: opcional. Un contrato de ESTE proveedor.\n- `reemplazar`: opcional, `true` o `false` (omisión: `false`; en multipart, el texto «true» o «false»). Con `true`, la versión nueva reemplaza en el acto al documento válido vigente, que deja de contar mientras se valida la nueva. Sin un válido vigente no hace nada. Otro valor da 400 `parametro_invalido` con `param: \"reemplazar\"`. En la subida en dos pasos va en la confirmación (paso 3), no en la autorización: en el paso 1 no se lee. Mandarlo en `true` con una `Idempotency-Key` que ya se usó sin él es otro pedido: 422 `idempotency_key_reutilizada`.\n\n**Nomenclatura del archivo.** Si la instancia tiene códigos de su empresa (`codigos_del_cliente`) y el nombre del archivo sigue `CC_RFC_MMMAA[_n].ext` (por ejemplo `03_AAA010101AAA_SEP26.pdf` o `04_AAA010101AAA_SEP26_2.pdf`), la subida toma del nombre el `tipo` (`CC`, un código de su empresa), el `periodo` (`MMM` de ENE a DIC y `AA` de dos dígitos: SEP26 es `2026-09`) y la `parte` (`_n`) cuando usted no los manda. El CFDI de nómina sigue `19_<NOMBRE><n>_MMMAA.xml`, donde `n` es la quincena: `19_PEREZ LOPEZ JUAN01_SEP26.xml` es `2026-09-Q1`. Reglas:\n- Si manda `tipo`, `periodo` o `parte` y contradicen al nombre, o si el RFC del nombre no es el del proveedor de la ruta, responde 400 `nomenclatura_no_coincide` y `param` nombra el campo (`tipo`, `periodo`, `parte` o `archivo`). Lo que el nombre no dice no contradice nada.\n- En los tipos sin período (`exige_periodo: false`, como el acta y el registro REPSE) el mes del nombre se ignora.\n- En el CFDI de nómina el nombre dice la quincena, así que el `periodo` que mande lleva `-Qn` (o la semana `-Sdd` del mismo mes, que el nombre no puede decir): con `19_PEREZ LOPEZ JUAN01_SEP26.xml` es `2026-09-Q1`. El mes a secas (`2026-09`) no coincide y da 400 `nomenclatura_no_coincide` en `periodo`; omita el campo y se toma del nombre.\n- Un nombre que no sigue el patrón, o un código que no es de su empresa, no cambia nada: la subida se comporta como si no hubiera nombre. Sin códigos de su empresa en la instancia, la nomenclatura no aplica.\n- La forma del nombre la define el perfil documental de su instancia (por ejemplo, `CC_RFC_MMMAA[_n]`). Si el perfil la marca como obligatoria, un nombre que no la sigue, o con un código que no es de su empresa, es 400 `nomenclatura_no_coincide` con `param: \"archivo\"` (`nombre_archivo` en la subida en dos pasos).\n- Rige igual en la subida en dos pasos, sobre `nombre_archivo`.\n\n**`Idempotency-Key` es obligatorio.** Mande un valor único por operación (un UUID) y repítalo tal cual si reintenta: con el mismo pedido recibe la misma respuesta (con `Idempotent-Replayed: true`) y no se duplica el documento. La clave es de su empresa, no de la llave: sirve aunque rote la llave entre un intento y otro. Vale 24 horas. Un error de validación (400, 404) no la consume.\n\n**Topes:** 60 subidas por minuto por llave y 1,000 por día para su empresa (ventana móvil de 24 h), además de los topes generales. Para cargar un histórico grande, escriba a soporte.\n\nRequiere el alcance `documentos:escribir`.\n\nTambién la ejerce una llave de publicación (`proveedor:publicar`), pero solo sobre el RFC para el que se emitió: con otro RFC responde 403 «rfc_no_autorizado», exista o no ese RFC en su instancia.",
         "parameters": [
           {
             "name": "rfc",
@@ -3314,6 +3320,7 @@
                   "vigente_hasta": null,
                   "trabajador_id": null,
                   "clave_externa": null,
+                  "codigo_externo": null,
                   "contrato_id": null,
                   "subido_en": "2026-10-09T16:02:41.318274Z",
                   "validado_en": null,
@@ -3324,7 +3331,7 @@
             }
           },
           "400": {
-            "description": "Falta un campo o no tiene la forma esperada («param» dice cuál), contradice el nombre del archivo, el archivo no es lo que dice ser, el XML sin «empleado» no es un CFDI de nómina o su emisor no es el proveedor, el cuerpo no es multipart, «reemplazar» no es true ni false, o falta «Idempotency-Key».",
+            "description": "Falta un campo o no tiene la forma esperada («param» dice cuál), contradice el nombre del archivo, el archivo no es lo que dice ser, el XML sin «empleado» no es un CFDI de nómina o su emisor no es el proveedor, el cuerpo no es multipart, «reemplazar» no es true ni false, el «tipo» es el código de Vigía Legal de un tipo que se sube con el código de su empresa (perfil que exige por código), o falta «Idempotency-Key».",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/IdDePedido"
@@ -6227,6 +6234,7 @@
                   "vigente_hasta": null,
                   "trabajador_id": "emp_ejemplo_1",
                   "clave_externa": null,
+                  "codigo_externo": null,
                   "contrato_id": null,
                   "subido_en": "2026-10-01T18:40:05.000318Z",
                   "validado_en": "2026-10-01T18:41:12.774401Z",
@@ -6915,10 +6923,20 @@
         "description": "Cambió el estado del proveedor en Vigía Legal (por ejemplo, de `compliant` a `non_compliant`). El evento de prueba de Configuración sale con este tipo, `entity_type: \"test\"` y otro `data` (`test: true` y `note`), sin los campos de abajo. `old_status` y `new_status` son los estados guardados antes y después del cálculo; el que muestran la pantalla y la API (`provider_status`, `estado`) puede ser otro mientras falten documentos exigidos: por ejemplo, un proveedor recién dado de alta se muestra `onboarding` y su primer cálculo avisa `compliant` como `old_status`. Si cambia solo el estado que se muestra, este evento no sale. Al recibirlo, lea el estado vigente en `GET /providers/{rfc}/status`.\n\n**Módulo:** núcleo (siempre habilitado). Un evento de un módulo no habilitado no se emite.\n\n**`entity_id`:** El `id` del proveedor en Vigía Legal.\n\nVerifique la firma antes de procesar (ver «Webhooks» en la introducción). Responda 2xx en menos de 10 segundos; descarte por `event_id` lo que ya procesó: la entrega es al menos una vez.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave.",
+            "description": "Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -7054,10 +7072,20 @@
         "description": "El resultado del padrón REPSE de la STPS cambió para el proveedor y la consulta siguiente lo confirmó. Cuenta el cruce de la línea del pago, de «vigente» (o por vencer, o ambiguo) a `sin_registro`, `no_vigente` o `vencido`, o al revés, el paso a `difiere_del_documento` y el de `difiere_del_documento` a un resultado que frena (avisa como `se_cae`). Un resultado que aparece una sola vez no avisa. Sale una vez por cambio; la primera consulta de un proveedor no avisa. `retiene_pagos` es el ajuste «El padrón de la STPS retiene pagos» al momento del aviso: apagado, el cambio solo avisa y no retiene facturas. `ocurrido_en` es cuándo apareció el resultado nuevo. Sale en la siguiente corrida del despachador (hasta ~10 minutos). El `event_id` es determinista por cambio: un reenvío trae el mismo. Para el resultado vigente lea `GET /providers/{rfc}/status`.\n\n**Módulo:** núcleo (siempre habilitado). Un evento de un módulo no habilitado no se emite.\n\n**`entity_id`:** El `id` del proveedor en Vigía Legal.\n\nVerifique la firma antes de procesar (ver «Webhooks» en la introducción). Responda 2xx en menos de 10 segundos; descarte por `event_id` lo que ya procesó: la entrega es al menos una vez.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave.",
+            "description": "Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -7194,10 +7222,20 @@
         "description": "Un documento pasó a `expired`. Sale junto con `document.status_changed` y con la misma `data`. `documento` es el estado vigente al emitir, que puede ser posterior al cambio.\n\n**Módulo:** núcleo (siempre habilitado). Un evento de un módulo no habilitado no se emite.\n\n**`entity_id`:** El `id` del documento.\n\nVerifique la firma antes de procesar (ver «Webhooks» en la introducción). Responda 2xx en menos de 10 segundos; descarte por `event_id` lo que ya procesó: la entrega es al menos una vez.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave.",
+            "description": "Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -7308,6 +7346,7 @@
                     "vigente_hasta": "2026-11-30",
                     "trabajador_id": null,
                     "clave_externa": null,
+                    "codigo_externo": null,
                     "contrato_id": null,
                     "subido_en": "2026-11-02T14:58:10.000Z",
                     "validado_en": "2026-11-02T15:04:05.000Z",
@@ -7339,10 +7378,20 @@
         "description": "El estado de un documento cambió: alta, validación, revisión, rechazo, vencimiento o reemplazo. Sale en la siguiente corrida del despachador (hasta ~10 minutos). `estado_anterior` es `null` cuando el documento se acaba de crear. El `event_id` es determinista por cambio: un reenvío trae el mismo.\n\n**Módulo:** núcleo (siempre habilitado). Un evento de un módulo no habilitado no se emite.\n\n**`entity_id`:** El `id` del documento.\n\nVerifique la firma antes de procesar (ver «Webhooks» en la introducción). Responda 2xx en menos de 10 segundos; descarte por `event_id` lo que ya procesó: la entrega es al menos una vez.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave.",
+            "description": "Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -7459,6 +7508,7 @@
                     "vigente_hasta": "2026-11-30",
                     "trabajador_id": null,
                     "clave_externa": null,
+                    "codigo_externo": null,
                     "contrato_id": null,
                     "subido_en": "2026-11-02T14:58:10.000Z",
                     "validado_en": "2026-11-02T15:04:05.000Z",
@@ -7490,10 +7540,20 @@
         "description": "Un CFDI quedó retenido por cumplimiento, al entrar o al reevaluarlo desde el panel.\n\n**Módulo:** `cfdi`. Un evento de un módulo no habilitado no se emite.\n\n**`entity_id`:** El UUID del CFDI.\n\nVerifique la firma antes de procesar (ver «Webhooks» en la introducción). Responda 2xx en menos de 10 segundos; descarte por `event_id` lo que ya procesó: la entrega es al menos una vez.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave.",
+            "description": "Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -7597,10 +7657,20 @@
         "description": "Un CFDI retenido pasó a `cleared` al reevaluarlo desde el panel.\n\n**Módulo:** `cfdi`. Un evento de un módulo no habilitado no se emite.\n\n**`entity_id`:** El UUID del CFDI.\n\nVerifique la firma antes de procesar (ver «Webhooks» en la introducción). Responda 2xx en menos de 10 segundos; descarte por `event_id` lo que ya procesó: la entrega es al menos una vez.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave.",
+            "description": "Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -8220,7 +8290,8 @@
           "obligatorio",
           "vigencia_dias",
           "admite_quincena",
-          "exige_periodo"
+          "exige_periodo",
+          "codigos_externos"
         ],
         "properties": {
           "codigo": {
@@ -8292,6 +8363,13 @@
           "exige_periodo": {
             "type": "boolean",
             "description": "«false» en los tipos iniciales (acta, registro REPSE, contrato…): al subirlos, «periodo» es opcional y, si falta, se toma el mes de hoy en hora de Ciudad de México."
+          },
+          "codigos_externos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Los códigos de su empresa para este tipo (las llaves de `codigos_del_cliente` que apuntan a él), en orden. Vacío si la instancia no tiene códigos para el tipo."
           }
         }
       },
@@ -9109,6 +9187,7 @@
           "vigente_hasta",
           "trabajador_id",
           "clave_externa",
+          "codigo_externo",
           "contrato_id",
           "subido_en",
           "validado_en",
@@ -9170,7 +9249,9 @@
                 "periodo_fuera_de_presentacion",
                 "concepto_faltante",
                 "cruce_no_coincide",
-                "no_reemplaza_al_valido"
+                "no_reemplaza_al_valido",
+                "periodo_no_leido",
+                "tipo_no_coincide"
               ]
             },
             "description": "Por qué no es válido, está en revisión, venció o fue reemplazado. Vacío en los demás estados."
@@ -9201,6 +9282,13 @@
             ],
             "description": "La clave que su sistema le puso al documento al subirlo («04», «04_1»), o null si no llevó. Con clave, cada clave tiene su propia versión vigente: un documento nuevo solo reemplaza a los de la MISMA clave (mismo proveedor, tipo, período y trabajador). Sin clave, la subida reemplaza todas las versiones del tipo y período. El semáforo no distingue claves: sigue mirando tipo y período.",
             "pattern": "^[A-Za-z0-9]{1,16}(_[0-9]{1,3})?$"
+          },
+          "codigo_externo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "El código de su empresa para este documento: el de su `clave_externa` sin la parte («04_1» → «04»); si no tiene clave, el único código que su tipo tiene en la instancia; si no (sin código o con varios), null. Es informativo: el filtro `tipo=` por código de su empresa mira solo la clave con que se subió el documento."
           },
           "contrato_id": {
             "type": [

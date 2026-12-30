@@ -31,11 +31,11 @@
     },
     {
       "name": "Webhooks",
-      "description": "Vigía Legal notifies your system when something changes, so you do not have to poll. They are configured in the dashboard, under Settings → Integrations → \"Outgoing webhook\": one HTTPS URL per installation and the list of events you want to receive. When you create the endpoint, the screen shows the secret only once.\n\n### What your endpoint receives\n\nA `POST` with a JSON body (the envelope below) and three headers: `X-Vigia-Signature`, `X-Vigia-Event-Type` and `X-Vigia-Delivery-Id`.\n\n### Verify the signature\n\n`X-Vigia-Signature` is `sha256=` followed by the hexadecimal HMAC-SHA256 of the **raw body**, with the secret as the key. The secret is used as text, exactly as the screen shows it: do not decode it from hexadecimal. Compute it over the bytes exactly as they arrived, before parsing: a `JSON.parse` followed by `JSON.stringify` changes the bytes and the signature no longer matches. Compare in constant time.\n\nTo test your implementation: with the secret `4f1c2b9e8d7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c` and this body, exactly as shown, with no added spaces:\n\n```json\n{\"event_id\":\"w8k3m1q7z2p5r9t4v6x0b2nc\",\"event_type\":\"invoice.stage_changed\",\"entity_type\":\"invoice\",\"entity_id\":\"1F1E1D1C-0001-4A1B-9C2D-000000000001\",\"occurred_at\":\"2026-10-07T15:04:05.000Z\",\"data\":{\"etapa\":\"pagada\",\"etapa_anterior\":\"programada\",\"motivos\":[],\"provider_id\":\"p7k2m9q4d1a8b3c6e0g5h2jx\"}}\n```\n\nthe signature is:\n\n```\nsha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb\n```\n\n```javascript\nimport { createHmac, timingSafeEqual } from \"node:crypto\";\n\n// \"cuerpo\" is the RAW body, exactly as it arrived (Buffer or string), unparsed\n// and unreformatted: a JSON.parse + JSON.stringify changes the bytes and the signature.\nexport function firmaValida(cuerpo, encabezado, secreto) {\n  const esperada = \"sha256=\" + createHmac(\"sha256\", secreto).update(cuerpo).digest(\"hex\");\n  return esperada.length === encabezado.length &&\n    timingSafeEqual(Buffer.from(esperada), Buffer.from(encabezado));\n}\n```\n\n```python\nimport hashlib, hmac\n\ndef firma_valida(cuerpo: bytes, encabezado: str, secreto: str) -> bool:\n    esperada = \"sha256=\" + hmac.new(secreto.encode(), cuerpo, hashlib.sha256).hexdigest()\n    return hmac.compare_digest(esperada, encabezado)\n```\n\n### Delivery and retries\n\n- Deliveries go out in batches every 10 minutes, up to 25 per run. With the queue up to date, an event arrives within the next 10 minutes; if more than 25 are pending, the rest go out in the following runs. It is not real time.\n- A delivery without a 2xx response within 10 seconds is retried: 3 attempts in total, the second 1 minute after the first and the third 5 minutes after the second, each in the first run that finds it due.\n- Delivery is **at least once**: discard by `event_id` whatever you have already processed. `X-Vigia-Delivery-Id` repeats across retries of the same delivery.\n- A delivery that has exhausted its attempts is marked \"Discarded\" in \"Latest deliveries\" (`dead` in the database) and is not resent."
+      "description": "Vigía Legal notifies your system when something changes, so you do not have to poll. They are configured in the dashboard, under Settings → Integrations → \"Outgoing webhook\": one HTTPS URL per installation and the list of events you want to receive. When you create the endpoint, the screen shows the secret only once.\n\n### What your endpoint receives\n\nA `POST` with a JSON body (the envelope below) and four headers: `X-Vigia-Signature-256`, `X-Vigia-Signature` (the previous signature), `X-Vigia-Event-Type` and `X-Vigia-Delivery-Id`.\n\n### Verify the signature\n\n`X-Vigia-Signature-256` has the form `t=<seconds>,v1=<hex>`. `t` is the time of that delivery attempt, in Unix seconds; every retry carries a new `t`. `v1` is the hexadecimal HMAC-SHA256 of `<t>.<raw body>` (the value of `t`, a dot and the body), with the secret as the key. The secret is used as text, exactly as the screen shows it: do not decode it from hexadecimal. Use the body bytes exactly as they arrived, before parsing: a `JSON.parse` followed by `JSON.stringify` changes the bytes and the signature no longer matches.\n\nWhen a notification arrives:\n\n1. Compute `v1` and compare it with the one received in constant time.\n2. Reject the notification if |now − `t`| > 300 seconds. Keep your server clock synchronized.\n3. Deduplicate by `X-Vigia-Delivery-Id`: within the tolerance, a copy of the notification still carries a valid signature. That header is not signed, so also discard by `event_id`, which is inside the signed body.\n\nTo test your implementation: with the secret `4f1c2b9e8d7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c`, `t` equal to `1791385800` and this body, exactly as shown, with no added spaces:\n\n```json\n{\"event_id\":\"w8k3m1q7z2p5r9t4v6x0b2nc\",\"event_type\":\"invoice.stage_changed\",\"entity_type\":\"invoice\",\"entity_id\":\"1F1E1D1C-0001-4A1B-9C2D-000000000001\",\"occurred_at\":\"2026-10-07T15:04:05.000Z\",\"data\":{\"etapa\":\"pagada\",\"etapa_anterior\":\"programada\",\"motivos\":[],\"provider_id\":\"p7k2m9q4d1a8b3c6e0g5h2jx\"}}\n```\n\nthe `X-Vigia-Signature-256` header is:\n\n```\nt=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35\n```\n\nThe example `t` is already outside the tolerance: when testing it, pass that same value as the current time (the `ahora` parameter).\n\n```javascript\nimport { createHmac, timingSafeEqual } from \"node:crypto\";\n\nconst TOLERANCIA_SEG = 300;\n\n// \"cuerpo\" is the RAW body, exactly as it arrived (Buffer or string), unparsed\n// and unreformatted: a JSON.parse + JSON.stringify changes the bytes and the signature.\n// \"encabezado\" is the value of X-Vigia-Signature-256.\nexport function firmaValida(cuerpo, encabezado, secreto, ahora = Math.floor(Date.now() / 1000)) {\n  const partes = /^t=([0-9]+),v1=([0-9a-f]{64})$/.exec(encabezado ?? \"\");\n  if (!partes) return false;\n  const [, t, v1] = partes;\n  if (Math.abs(ahora - Number(t)) > TOLERANCIA_SEG) return false;\n  const esperada = createHmac(\"sha256\", secreto).update(t + \".\").update(cuerpo).digest(\"hex\");\n  return timingSafeEqual(Buffer.from(esperada), Buffer.from(v1));\n}\n```\n\n```python\nimport hashlib, hmac, re, time\n\nTOLERANCIA_SEG = 300\n\ndef firma_valida(cuerpo: bytes, encabezado: str, secreto: str, ahora: int | None = None) -> bool:\n    partes = re.fullmatch(r\"t=([0-9]+),v1=([0-9a-f]{64})\", encabezado or \"\")\n    if not partes:\n        return False\n    t, v1 = partes.groups()\n    ahora = int(time.time()) if ahora is None else ahora\n    if abs(ahora - int(t)) > TOLERANCIA_SEG:\n        return False\n    esperada = hmac.new(secreto.encode(), t.encode() + b\".\" + cuerpo, hashlib.sha256).hexdigest()\n    return hmac.compare_digest(esperada, v1)\n```\n\n### The previous signature\n\n`X-Vigia-Signature` is `sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, without `t`. It is still sent so that existing integrations are not interrupted; with the example secret and body it is:\n\n```\nsha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb\n```\n\nIt carries no timestamp, so it cannot tell a new notification from a captured and resent one. Verify `X-Vigia-Signature-256` and, once you do, do not accept the previous one as a fallback.\n\n### Delivery and retries\n\n- Deliveries go out in batches every 10 minutes, up to 25 per run. With the queue up to date, an event arrives within the next 10 minutes; if more than 25 are pending, the rest go out in the following runs. It is not real time.\n- A delivery without a 2xx response within 10 seconds is retried: 3 attempts in total, the second 1 minute after the first and the third 5 minutes after the second, each in the first run that finds it due.\n- Delivery is **at least once**: discard by `event_id` whatever you have already processed. `X-Vigia-Delivery-Id` repeats across retries of the same delivery.\n- A delivery that has exhausted its attempts is marked \"Discarded\" in \"Latest deliveries\" (`dead` in the database) and is not resent."
     },
     {
       "name": "REPSE file",
-      "description": "The catalog of document types, the vendor list, and the metadata of each document, to sync your ERP **by polling**: an on-premises ERP normally does not receive inbound HTTPS, so it asks \"what changed since yesterday?\" with `actualizado_desde`.\n\n**The metadata comes without the file and without personal data.** No document carries the PDF, the file name, the validation notes, or what was extracted: the reason for a rejection or a review travels in `motivos[]`, as codes. The notes can name the worker, their NSS, or their CURP, which is why they are not returned.\n\n**The file is downloaded separately**, with `GET /documents/{id}/archivo` and the `documentos:descargar` scope: the file does carry personal data, and that is why `repse:leer` is not enough. Each download is recorded in the log with the key and the IP.\n\n### Document states\n\n`needs_review` means a person decides and it can take days: treat it as \"waiting\", not as an error.\n\n### Reasons\n\n- `rechazo_tipo_incorrecto`: A person rejected it: the file does not match the document type.\n- `rechazo_periodo_incorrecto`: A person rejected it: it corresponds to another period.\n- `rechazo_ilegible`: A person rejected it: the file cannot be read.\n- `rechazo_vencido`: A person rejected it: its validity had already ended.\n- `rechazo_rfc_no_coincide`: A person rejected it: the RFC on the document is not the vendor's.\n- `rechazo_incompleto`: A person rejected it: pages, signatures, or stamps are missing.\n- `rechazo_otro`: A person rejected it for another reason.\n- `integridad_sospechosa`: The PDF analysis found signs of editing; a person decides.\n- `autoridad_no_coincide`: What the document says does not match what the authority (SAT, IMSS, or INFONAVIT) replied.\n- `autoridad_no_reconocida`: The authority does not recognize the document as issued by it.\n- `emision_anterior_al_periodo`: It was issued before the period it claims to cover began.\n- `requiere_revision`: A person decides; no structured data says why.\n- `no_valido`: Validation marked it as not valid; no structured data says why.\n- `vencido`: Its validity ended.\n- `reemplazado`: Another version of the same type and period was uploaded.\n- `razon_social_difiere`: The company name on the document does not match the vendor's registered one; a person decides.\n- `registro_patronal_no_coincide`: The employer registration number on the document is none of the vendor's; a person decides.\n- `periodo_no_coincide`: The document is for a different period than the request (another month, two-month period, or four-month period, or an earlier payment date); a person decides.\n- `periodo_fuera_de_presentacion`: The SISUB or ICSOE was uploaded outside the filing month (January, May or September) or belongs to a different four-month period than the month uploaded, and your company's rule rejects it: the document is rejected.\n- `concepto_faltante`: The document does not carry the concept your company requires for this code; a person decides.\n- `cruce_no_coincide`: It does not match another document of the same period (payment reference line, amount, or operation number); a person decides.\n- `no_reemplaza_al_valido`: There is already a current valid document of this type and period and the upload did not request replacing it (\"reemplazar\"): the valid one still counts and a person decides on this version.\n\n### Errors\n\nThese routes respond to errors in the form `{ \"error\": { \"code\", \"message\", \"param\" }, \"request_id\" }` and the `X-Request-Id` header on every response. Route on `code`; the `message` can change. The gate (401, 403, 429) keeps its usual form (`{ \"error\": \"alcance_insuficiente\", … }`), with the same header."
+      "description": "The catalog of document types, the vendor list, and the metadata of each document, to sync your ERP **by polling**: an on-premises ERP normally does not receive inbound HTTPS, so it asks \"what changed since yesterday?\" with `actualizado_desde`.\n\n**The metadata comes without the file and without personal data.** No document carries the PDF, the file name, the validation notes, or what was extracted: the reason for a rejection or a review travels in `motivos[]`, as codes. The notes can name the worker, their NSS, or their CURP, which is why they are not returned.\n\n**The file is downloaded separately**, with `GET /documents/{id}/archivo` and the `documentos:descargar` scope: the file does carry personal data, and that is why `repse:leer` is not enough. Each download is recorded in the log with the key and the IP.\n\n### Document states\n\n`needs_review` means a person decides and it can take days: treat it as \"waiting\", not as an error.\n\n### Reasons\n\n- `rechazo_tipo_incorrecto`: A person rejected it: the file does not match the document type.\n- `rechazo_periodo_incorrecto`: A person rejected it: it corresponds to another period.\n- `rechazo_ilegible`: A person rejected it: the file cannot be read.\n- `rechazo_vencido`: A person rejected it: its validity had already ended.\n- `rechazo_rfc_no_coincide`: A person rejected it: the RFC on the document is not the vendor's.\n- `rechazo_incompleto`: A person rejected it: pages, signatures, or stamps are missing.\n- `rechazo_otro`: A person rejected it for another reason.\n- `integridad_sospechosa`: The PDF analysis found signs of editing; a person decides.\n- `autoridad_no_coincide`: What the document says does not match what the authority (SAT, IMSS, or INFONAVIT) replied.\n- `autoridad_no_reconocida`: The authority does not recognize the document as issued by it.\n- `emision_anterior_al_periodo`: It was issued before the period it claims to cover began.\n- `requiere_revision`: A person decides; no structured data says why.\n- `no_valido`: Validation marked it as not valid; no structured data says why.\n- `vencido`: Its validity ended.\n- `reemplazado`: Another version of the same type and period was uploaded.\n- `razon_social_difiere`: The company name on the document does not match the vendor's registered one; a person decides.\n- `registro_patronal_no_coincide`: The employer registration number on the document is none of the vendor's; a person decides.\n- `periodo_no_coincide`: The document is for a different period than the request (another month, two-month period, or four-month period, or an earlier payment date); a person decides.\n- `periodo_fuera_de_presentacion`: The SISUB or ICSOE was uploaded outside the filing month (January, May or September) or belongs to a different four-month period than the month uploaded, and your company's rule rejects it: the document is rejected.\n- `concepto_faltante`: The document does not carry the concept your company requires for this code; a person decides.\n- `cruce_no_coincide`: It does not match another document of the same period (payment reference line, amount, or operation number); a person decides.\n- `periodo_no_leido`: The period of the document (or the payment date of the receipt) could not be read, and without it it cannot be confirmed that it is the one requested; a person decides.\n- `tipo_no_coincide`: The document appears to be of a different type than the one uploaded, or it could not be confirmed that it is of the uploaded type; a person decides.\n- `no_reemplaza_al_valido`: There is already a current valid document of this type and period and the upload did not request replacing it (\"reemplazar\"): the valid one still counts and a person decides on this version.\n\n### Errors\n\nThese routes respond to errors in the form `{ \"error\": { \"code\", \"message\", \"param\" }, \"request_id\" }` and the `X-Request-Id` header on every response. Route on `code`; the `message` can change. The gate (401, 403, 429) keeps its usual form (`{ \"error\": \"alcance_insuficiente\", … }`), with the same header."
     }
   ],
   "x-tagGroups": [
@@ -857,7 +857,8 @@
                       "obligatorio": true,
                       "vigencia_dias": null,
                       "admite_quincena": false,
-                      "admite_semana": false
+                      "admite_semana": false,
+                      "codigos_externos": []
                     },
                     {
                       "codigo": "CFDI_NOMINA",
@@ -884,7 +885,8 @@
                       "obligatorio": true,
                       "vigencia_dias": null,
                       "admite_quincena": true,
-                      "admite_semana": true
+                      "admite_semana": true,
+                      "codigos_externos": []
                     },
                     {
                       "codigo": "OPINION_SAT",
@@ -911,7 +913,8 @@
                       "obligatorio": true,
                       "vigencia_dias": 30,
                       "admite_quincena": false,
-                      "admite_semana": false
+                      "admite_semana": false,
+                      "codigos_externos": []
                     },
                     {
                       "codigo": "REGISTRO_REPSE",
@@ -925,7 +928,8 @@
                       "obligatorio": true,
                       "vigencia_dias": null,
                       "admite_quincena": false,
-                      "admite_semana": false
+                      "admite_semana": false,
+                      "codigos_externos": []
                     }
                   ],
                   "periodo": {
@@ -1418,7 +1422,7 @@
                 "$ref": "#/components/schemas/AltaDeProveedor"
               },
               "example": {
-                "rfc": "AAA010101AAA",
+                "rfc": "CCC030303CCC",
                 "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
                 "numero_repse": "AR12345/2024",
                 "vigencia_repse": "2027-06-30",
@@ -1454,7 +1458,7 @@
                   "$ref": "#/components/schemas/ProveedorDadoDeAlta"
                 },
                 "example": {
-                  "rfc": "AAA010101AAA",
+                  "rfc": "CCC030303CCC",
                   "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
                   "estado": "onboarding",
                   "semaforo": null,
@@ -1619,11 +1623,11 @@
                 "example": {
                   "proveedor": {
                     "id": "prov_ejemplo_existente",
-                    "rfc": "AAA010101AAA"
+                    "rfc": "CCC030303CCC"
                   },
                   "error": {
                     "code": "proveedor_existe",
-                    "message": "Ya hay un proveedor con el RFC AAA010101AAA.",
+                    "message": "Ya hay un proveedor con el RFC CCC030303CCC.",
                     "param": "rfc"
                   },
                   "request_id": "req_8kLq2vR7xN1cT5mB0wZ3pJ6a"
@@ -1759,7 +1763,7 @@
           {
             "lang": "cURL",
             "label": "curl",
-            "source": "curl -X POST \"https://app.vigialegal.mx/api/v1/providers\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 2b0d7c1e-8f3a-4e52-a1d9-5c6e7f8a9b10\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"rfc\": \"AAA010101AAA\",\n  \"razon_social\": \"Servicios Integrales del Norte, S.A. de C.V.\",\n  \"numero_repse\": \"AR12345/2024\",\n  \"vigencia_repse\": \"2027-06-30\",\n  \"registro_patronal\": \"Y5412345109\",\n  \"direccion_fiscal\": \"Av. Constitución 100, Monterrey, N.L., C.P. 64000\",\n  \"contacto_nombre\": \"María Treviño\",\n  \"contacto_correo\": \"cumplimiento@ejemplo.mx\",\n  \"contacto_telefono\": \"8180001234\"\n}'"
+            "source": "curl -X POST \"https://app.vigialegal.mx/api/v1/providers\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 2b0d7c1e-8f3a-4e52-a1d9-5c6e7f8a9b10\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"rfc\": \"CCC030303CCC\",\n  \"razon_social\": \"Servicios Integrales del Norte, S.A. de C.V.\",\n  \"numero_repse\": \"AR12345/2024\",\n  \"vigencia_repse\": \"2027-06-30\",\n  \"registro_patronal\": \"Y5412345109\",\n  \"direccion_fiscal\": \"Av. Constitución 100, Monterrey, N.L., C.P. 64000\",\n  \"contacto_nombre\": \"María Treviño\",\n  \"contacto_correo\": \"cumplimiento@ejemplo.mx\",\n  \"contacto_telefono\": \"8180001234\"\n}'"
           }
         ]
       }
@@ -1809,7 +1813,7 @@
               "example": {
                 "proveedores": [
                   {
-                    "rfc": "CCC030303CCC",
+                    "rfc": "AAA010101AAA",
                     "razon_social": "Mantenimiento Industrial del Bajío, S.A. de C.V.",
                     "contacto_nombre": "Jorge Ramírez",
                     "contacto_correo": "jorge.ramirez@ejemplo.mx"
@@ -1822,7 +1826,7 @@
                   },
                   {
                     "rfc": "XAXX010101000",
-                    "razon_social": "Limpieza Industrial Monterrey, S.A. de C.V.",
+                    "razon_social": "Pedro Salinas Garza",
                     "contacto_nombre": "Pedro Salinas",
                     "contacto_correo": "pedro.salinas"
                   }
@@ -1861,7 +1865,7 @@
                   "resultados": [
                     {
                       "indice": 0,
-                      "rfc": "CCC030303CCC",
+                      "rfc": "AAA010101AAA",
                       "resultado": "creado",
                       "id": "prov_ejemplo_nuevo"
                     },
@@ -2192,7 +2196,7 @@
             "description": "The vendor's RFC.",
             "schema": {
               "type": "string",
-              "example": "AAA010101AAA"
+              "example": "CCC030303CCC"
             }
           }
         ],
@@ -2213,7 +2217,7 @@
                   "contratos": [
                     {
                       "id": "ctr_ejemplo_0042",
-                      "numero": "CT-0042",
+                      "numero": "C-0042",
                       "descripcion": "Servicio de mantenimiento de planta",
                       "tipo_servicio": "mantenimiento",
                       "registro_patronal": "D15-59690-10-5",
@@ -2387,7 +2391,7 @@
           {
             "lang": "cURL",
             "label": "curl",
-            "source": "curl \"https://app.vigialegal.mx/api/v1/providers/AAA010101AAA/contratos\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\""
+            "source": "curl \"https://app.vigialegal.mx/api/v1/providers/CCC030303CCC/contratos\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\""
           }
         ]
       }
@@ -2400,7 +2404,7 @@
         "operationId": "guardarContratoPorNumero",
         "summary": "Save a vendor's contract, by its number",
         "x-alcance": "proveedores:escribir",
-        "description": "Creates or updates a vendor's contract, identified by its **number** (the one in your ERP), without storing any Vigía Legal id.\n\n**It is a PUT by number:** the first time it creates the contract (**201**); later calls **update** it (**200**) and change only the fields the body carries: everything else (the SIROC site, the person in charge, the amount) is kept. The number is trimmed: `\" CT-0042 \"` is the same contract as `CT-0042`. Two simultaneous `PUT`s with the same number end up as a single contract, never as an error.\n\n**To create it**, `descripcion` and `fecha_inicio` are required (400 with that `param` if missing). A `tipo_servicio` that is not in the catalog, a `registro_patronal` whose check digit does not match, or a `fecha_fin` before the start date is a 400 with its `param`.\n\n**With purchase orders:** when the contract is created, the vendor's orders with that same number that had no contract are linked to it (`ordenes_de_compra` in the response).\n\n**`Idempotency-Key` is required**, as on every write: with the same key and the same body you get the same response (with `Idempotent-Replayed: true`). A 400 or a 404 does not consume the key.\n\nRequires the `proveedores:escribir` scope.",
+        "description": "Creates or updates a vendor's contract, identified by its **number** (the one in your ERP), without storing any Vigía Legal id.\n\n**It is a PUT by number:** the first time it creates the contract (**201**); later calls **update** it (**200**) and change only the fields the body carries: everything else (the SIROC site, the person in charge, the amount) is kept. The number is trimmed: `\" C-0042 \"` is the same contract as `C-0042`. Two simultaneous `PUT`s with the same number end up as a single contract, never as an error.\n\n**To create it**, `descripcion` and `fecha_inicio` are required (400 with that `param` if missing). A `tipo_servicio` that is not in the catalog, a `registro_patronal` whose check digit does not match, or a `fecha_fin` before the start date is a 400 with its `param`.\n\n**With purchase orders:** when the contract is created, the vendor's orders with that same number that had no contract are linked to it (`ordenes_de_compra` in the response).\n\n**`Idempotency-Key` is required**, as on every write: with the same key and the same body you get the same response (with `Idempotent-Replayed: true`). A 400 or a 404 does not consume the key.\n\nRequires the `proveedores:escribir` scope.",
         "parameters": [
           {
             "name": "rfc",
@@ -2409,7 +2413,7 @@
             "description": "The vendor's RFC.",
             "schema": {
               "type": "string",
-              "example": "AAA010101AAA"
+              "example": "CCC030303CCC"
             }
           },
           {
@@ -2420,7 +2424,7 @@
             "schema": {
               "type": "string",
               "maxLength": 64,
-              "example": "CT-0042"
+              "example": "C-0042"
             }
           },
           {
@@ -2478,7 +2482,7 @@
                 },
                 "example": {
                   "id": "ctr_ejemplo_0042",
-                  "numero": "CT-0042",
+                  "numero": "C-0042",
                   "descripcion": "Servicio de mantenimiento de planta",
                   "tipo_servicio": "mantenimiento",
                   "registro_patronal": "D15-59690-10-5",
@@ -2508,7 +2512,7 @@
                 },
                 "example": {
                   "id": "ctr_ejemplo_0042",
-                  "numero": "CT-0042",
+                  "numero": "C-0042",
                   "descripcion": "Servicio de mantenimiento de planta",
                   "tipo_servicio": "mantenimiento",
                   "registro_patronal": "D15-59690-10-5",
@@ -2786,7 +2790,7 @@
           {
             "lang": "cURL",
             "label": "curl",
-            "source": "curl -X PUT \"https://app.vigialegal.mx/api/v1/providers/AAA010101AAA/contratos/CT-0042\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 5d1e8a37-2c4b-4f60-9a13-7b8c0d2e4f61\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"descripcion\": \"Servicio de mantenimiento de planta\",\n  \"tipo_servicio\": \"mantenimiento\",\n  \"fecha_inicio\": \"2026-01-01\",\n  \"fecha_fin\": \"2026-12-31\",\n  \"registro_patronal\": \"D15-59690-10-5\",\n  \"monto\": 1250000,\n  \"moneda\": \"MXN\"\n}'"
+            "source": "curl -X PUT \"https://app.vigialegal.mx/api/v1/providers/CCC030303CCC/contratos/C-0042\" \\\n  -H \"Authorization: Bearer $VIGIA_API_KEY\" \\\n  -H \"Idempotency-Key: 5d1e8a37-2c4b-4f60-9a13-7b8c0d2e4f61\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n  \"descripcion\": \"Servicio de mantenimiento de planta\",\n  \"tipo_servicio\": \"mantenimiento\",\n  \"fecha_inicio\": \"2026-01-01\",\n  \"fecha_fin\": \"2026-12-31\",\n  \"registro_patronal\": \"D15-59690-10-5\",\n  \"monto\": 1250000,\n  \"moneda\": \"MXN\"\n}'"
           }
         ]
       }
@@ -2815,7 +2819,7 @@
             "name": "tipo",
             "in": "query",
             "required": false,
-            "description": "A `codigo` from `GET /api/v1/document-types` or one of your company's codes from `codigos_del_cliente` (for example `03`): with one of your company's codes it returns the documents of its type whose `clave_externa` is that key or carries it with a part (`03`, `03_1`). A catalog type deactivated on your instance still answers with the list and adds the `tipo_desactivado` notice in `avisos`.",
+            "description": "A `codigo` from `GET /api/v1/document-types` or one of your company's codes from `codigos_del_cliente` (for example `03`): with one of your company's codes it returns only the documents that were uploaded with that key in `clave_externa`, or with a part (`03`, `03_1`): to filter by your code, upload the document with `clave_externa`. A catalog type deactivated on your instance still answers with the list and adds the `tipo_desactivado` notice in `avisos`.",
             "schema": {
               "type": "string",
               "example": "OPINION_SAT"
@@ -2922,6 +2926,7 @@
                       "vigente_hasta": "2026-09-03T16:03:10.551208Z",
                       "trabajador_id": null,
                       "clave_externa": null,
+                      "codigo_externo": null,
                       "contrato_id": null,
                       "subido_en": "2026-08-04T16:02:44.120934Z",
                       "validado_en": "2026-08-04T16:03:10.551208Z",
@@ -2939,6 +2944,7 @@
                       "vigente_hasta": "2026-10-03T15:21:02.117004Z",
                       "trabajador_id": null,
                       "clave_externa": null,
+                      "codigo_externo": null,
                       "contrato_id": null,
                       "subido_en": "2026-09-03T15:20:11.482913Z",
                       "validado_en": "2026-09-03T15:21:02.117004Z",
@@ -3158,7 +3164,7 @@
         "operationId": "subirDocumentoRepse",
         "summary": "Upload a document to the REPSE file",
         "x-alcance": "documentos:escribir",
-        "description": "Uploads ONE document to the vendor's file: `multipart/form-data` with the file and its data (up to 4 MB), or `application/json` to confirm a file of up to 25 MB uploaded in two steps (see \"Files larger than 4 MB\" in `POST /providers/{rfc}/documents/subidas`). Returns **202** with the document, in `processing` (or `pending` if your instance does not validate with AI); the verdict arrives later. Track it with `GET /api/v1/documents/{id}` every 30 to 60 seconds, or with the polling of `GET /providers/{rfc}/documents?actualizado_desde=`.\n\n**It goes through the same classifier and the same validator as an upload from the dashboard.** A document uploaded by API has no path of its own to `valid`: it ends up `valid`, `invalid` or `needs_review` under the same rules. `needs_review` means a person decides and it can take days: treat it as \"waiting\", not as an error. A payroll CFDI in XML is validated immediately (it comes out already `valid` or `invalid`; `needs_review` if there is already a current valid one and you did not send `reemplazar`). If the installation turned on \"Canceled payroll CFDI becomes invalid\" (it ships turned off), a CFDI that the SAT reports as canceled becomes `invalid` a few minutes after the response: read the document again. A SAT that does not respond never invalidates.\n\nA new version of the same type and period (and of the same worker, if applicable) **replaces** the previous one, which becomes `superseded`. **Unless the previous one is a valid, current document (`valid`):** that one keeps counting and the new one does not turn it off. The new version is stored and read the same way (202, as always), but it does not reach `valid` on its own: if it is fine, it stays in `needs_review` with the reason `no_reemplaza_al_valido` until a person approves it (in the dashboard or with `PATCH /api/v1/documents/{id}`, scope `documentos:decidir`), and when it is approved the previous one becomes `superseded`. The same applies to a payroll CFDI in XML: instead of coming out `valid`, it comes out `needs_review`. If the new one comes out `invalid`, or `needs_review` for another cause, the previous valid one keeps counting and `motivos` carries that cause. Only a `valid` and current document is protected: one that is `pending`, `processing`, `needs_review`, `invalid` or `expired` is replaced as usual.\n\n**To replace the valid one from the upload, send `reemplazar=true`.** The previous one becomes `superseded` at the moment of registration, before the new one is validated: if it comes out `invalid` or `needs_review`, the period is left without a valid document until it is corrected. For SIROC receipts and the SUA payment slip, the previous one is turned off after the new one is read, if it ends up `valid` or `needs_review`; if it comes out `invalid`, the previous one stays. With automatic validation off, the SUA payment slip is also replaced on registration. Use it only when your system knows that the new file replaces the previous one.\n\n**Notice for anyone who resends.** Before, uploading the same type and period again always replaced the previous document, even if it was valid. Now it does not: if your system resends the file (a correction, a retry with a different `Idempotency-Key`), the valid one keeps counting and the new version waits for a person. The change is compatible: the response has the same shape, carries no new fields and `reemplazar` is optional. If you need the previous behavior, send `reemplazar=true`; if not, you do not have to change anything, but you should read `motivos` in `GET /api/v1/documents/{id}` to detect `no_reemplaza_al_valido`. While the new version waits, the vendor's compliance is still given by the valid document.\n\n**Fields:**\n- `archivo`: PDF, JPG or PNG (or the payroll CFDI XML, the XLSX listing the payroll CFDI, or the .SUA payment file), up to 4 MB. It is judged by its content: the extension and the declared type have to match the bytes. An XLSX (ZIP bytes and a name ending in \".xlsx\") is accepted only for the types that accept it (for example, `LISTADO_CFDI_NOMINAS`): it is not read automatically and stays in `needs_review`; for any other type it returns 400 `archivo_invalido`. A document specific to the customer (the instance's document profile defines its formats) never reaches `valid`: it stays in `needs_review` with the note \"Customer-specific document: human review\".\n- `tipo`: a `codigo` from `GET /api/v1/document-types`, or a code from your company in `codigos_del_cliente` (for example `03`). With a code from your company, the document is stored with that key in `clave_externa`. If the code points to a type that is not active in the instance, 400 `parametro_invalido` on `tipo`. If the file name follows your company's naming convention (see below), you can omit it.\n- `parte`: optional, integer from 1 to 99. Only with a code from your company: `04` + `parte=1` becomes `04_1`. With a Vigía Legal code it returns 400 on `parte`.\n- `periodo`: `YYYY-MM`, or `YYYY-MM-Qn` (half-month period) or `YYYY-MM-Sdd` (week) for types with `admite_quincena` and `admite_semana`. The week is seven consecutive days and `dd` is its fourth day, which has to exist in the month of `YYYY-MM`: from September 28 to October 4 it is `2026-10-S01`. **Optional for types with `exige_periodo: false`** (the initial ones: service report, REPSE registration, contract…): without it, the current month in Mexico City time is used; for all others it is required. The month has to be in the type's `meses_en_que_se_exige`: a bimonthly type goes with the even month that closes the two-month period, a four-month type with January, May or September. Any other month returns 400 `parametro_invalido`. For types with `admite_quincena` (the payroll CFDI) the half-month period or the week is required: the bare month (`YYYY-MM`) returns 400 `parametro_invalido` with `param: \"periodo\"`, because without the half-month period or the week the receipt does not appear in the worker matrix or in the traffic-light status and the second half-month would replace the first. No type accepts a month later than the current month (Mexico City time), including those with `exige_periodo: false` when they send `periodo`: 400 `parametro_invalido` with `param: \"periodo\"`.\n- `empleado`: required for types with `trabajador` scope and forbidden for those with `empresa` scope. It is the `trabajador_id`, and it has to be a worker of THIS vendor. **Exception: the XML of a payroll CFDI (`CFDI_NOMINA`) can be sent without `empleado`.** The worker is taken from the CFDI's recipient: it is looked up among THIS vendor's workers by RFC, CURP or NSS and, if it does not exist, it is registered with the recipient's data (encrypted) and the audit log records it with the origin \"cfdi\". It applies only if the XML is a payroll CFDI (`TipoDeComprobante` N with the payroll complement; an income invoice or another receipt returns 400 `archivo_invalido` and no one is registered) and if the issuer's RFC is that of the vendor in the route: otherwise, 400 `cfdi_emisor_no_coincide`. If the CFDI carries no RFC, CURP or NSS for the recipient, or these match two different workers, 400 `parametro_invalido` on `empleado`. A payroll PDF still requires `empleado`. SIPARE payments (`PAGO_IMSS`, `PAGO_INFONAVIT`) and the cédulas (`COMPROBANTE_SUA`, `CEDULA_BIMESTRAL_INFONAVIT`) have `empresa` scope: one per employer registration, with no `empleado`.\n- `contrato`: optional. A contract of THIS vendor.\n- `reemplazar`: optional, `true` or `false` (default: `false`; in multipart, the text \"true\" or \"false\"). With `true`, the new version immediately replaces the current valid document, which stops counting while the new one is validated. With no current valid document it does nothing. Any other value returns 400 `parametro_invalido` with `param: \"reemplazar\"`. In the two-step upload it goes in the confirmation (step 3), not in the authorization: in step 1 it is not read. Sending it as `true` with an `Idempotency-Key` that was already used without it is a different request: 422 `idempotency_key_reutilizada`.\n\n**File naming convention.** If the instance has codes from your company (`codigos_del_cliente`) and the file name follows `CC_RFC_MMMAA[_n].ext` (for example `03_AAA010101AAA_SEP26.pdf` or `04_AAA010101AAA_SEP26_2.pdf`), the upload takes the `tipo` from the name (`CC`, a code from your company), the `periodo` (`MMM` from ENE to DIC and a two-digit `AA`: SEP26 is `2026-09`) and the `parte` (`_n`) when you do not send them. The payroll CFDI follows `19_<NAME><n>_MMMAA.xml`, where `n` is the half-month period: `19_PEREZ LOPEZ JUAN01_SEP26.xml` is `2026-09-Q1`. Rules:\n- If you send `tipo`, `periodo` or `parte` and they contradict the name, or if the RFC in the name is not that of the vendor in the route, it returns 400 `nomenclatura_no_coincide` and `param` names the field (`tipo`, `periodo`, `parte` or `archivo`). What the name does not say contradicts nothing.\n- For types with no period (`exige_periodo: false`, such as the service report and the REPSE registration) the month in the name is ignored.\n- For the payroll CFDI the name states the half-month period, so the `periodo` you send carries `-Qn` (or the week `-Sdd` of the same month, which the name cannot state): with `19_PEREZ LOPEZ JUAN01_SEP26.xml` it is `2026-09-Q1`. The bare month (`2026-09`) does not match and returns 400 `nomenclatura_no_coincide` on `periodo`; omit the field and it is taken from the name.\n- A name that does not follow the pattern, or a code that is not from your company, changes nothing: the upload behaves as if there were no name. Without codes from your company in the instance, the naming convention does not apply.\n- The shape of the name is defined by your instance's document profile; with a sample profile it is `CC_RFC_MMMAA[_n]`. If the profile marks it as mandatory, a name that does not follow it, or that has a code that is not from your company, is 400 `nomenclatura_no_coincide` with `param: \"archivo\"` (`nombre_archivo` in the two-step upload).\n- It applies equally in the two-step upload, on `nombre_archivo`.\n\n**`Idempotency-Key` is required.** Send a unique value per operation (a UUID) and repeat it as is if you retry: with the same request you get the same response (with `Idempotent-Replayed: true`) and the document is not duplicated. The key belongs to your company, not to the API key: it works even if you rotate the API key between one attempt and another. It is valid for 24 hours. A validation error (400, 404) does not consume it.\n\n**Limits:** 60 uploads per minute per API key and 1,000 per day for your company (rolling 24 h window), in addition to the general limits. To load a large history, contact support.\n\nRequires the scope `documentos:escribir`.\n\nA publishing key (`proveedor:publicar`) can also use it, but only on the RFC it was issued for: with any other RFC it returns 403 \"rfc_no_autorizado\", whether or not that RFC exists in your instance.",
+        "description": "Uploads ONE document to the vendor's file: `multipart/form-data` with the file and its data (up to 4 MB), or `application/json` to confirm a file of up to 25 MB uploaded in two steps (see \"Files larger than 4 MB\" in `POST /providers/{rfc}/documents/subidas`). Returns **202** with the document, in `processing` (or `pending` if your instance does not validate with AI); the verdict arrives later. Track it with `GET /api/v1/documents/{id}` every 30 to 60 seconds, or with the polling of `GET /providers/{rfc}/documents?actualizado_desde=`.\n\n**It goes through the same classifier and the same validator as an upload from the dashboard.** A document uploaded by API has no path of its own to `valid`: it ends up `valid`, `invalid` or `needs_review` under the same rules. `needs_review` means a person decides and it can take days: treat it as \"waiting\", not as an error. A payroll CFDI in XML is validated immediately (it comes out already `valid` or `invalid`; `needs_review` if there is already a current valid one and you did not send `reemplazar`). If the installation turned on \"Canceled payroll CFDI becomes invalid\" (it ships turned off), a CFDI that the SAT reports as canceled becomes `invalid` a few minutes after the response: read the document again. A SAT that does not respond never invalidates.\n\nA new version of the same type and period (and of the same worker, if applicable) **replaces** the previous one, which becomes `superseded`. **Unless the previous one is a valid, current document (`valid`):** that one keeps counting and the new one does not turn it off. The new version is stored and read the same way (202, as always), but it does not reach `valid` on its own: if it is fine, it stays in `needs_review` with the reason `no_reemplaza_al_valido` until a person approves it (in the dashboard or with `PATCH /api/v1/documents/{id}`, scope `documentos:decidir`), and when it is approved the previous one becomes `superseded`. The same applies to a payroll CFDI in XML: instead of coming out `valid`, it comes out `needs_review`. If the new one comes out `invalid`, or `needs_review` for another cause, the previous valid one keeps counting and `motivos` carries that cause. Only a `valid` and current document is protected: one that is `pending`, `processing`, `needs_review`, `invalid` or `expired` is replaced as usual.\n\n**To replace the valid one from the upload, send `reemplazar=true`.** The previous one becomes `superseded` at the moment of registration, before the new one is validated: if it comes out `invalid` or `needs_review`, the period is left without a valid document until it is corrected. For SIROC receipts and the SUA payment slip, the previous one is turned off after the new one is read, if it ends up `valid` or `needs_review`; if it comes out `invalid`, the previous one stays. With automatic validation off, the SUA payment slip is also replaced on registration. Use it only when your system knows that the new file replaces the previous one.\n\n**Notice for anyone who resends.** Before, uploading the same type and period again always replaced the previous document, even if it was valid. Now it does not: if your system resends the file (a correction, a retry with a different `Idempotency-Key`), the valid one keeps counting and the new version waits for a person. The change is compatible: the response has the same shape, carries no new fields and `reemplazar` is optional. If you need the previous behavior, send `reemplazar=true`; if not, you do not have to change anything, but you should read `motivos` in `GET /api/v1/documents/{id}` to detect `no_reemplaza_al_valido`. While the new version waits, the vendor's compliance is still given by the valid document.\n\n**Fields:**\n- `archivo`: PDF, JPG or PNG (or the payroll CFDI XML, the XLSX listing the payroll CFDI, or the .SUA payment file), up to 4 MB. It is judged by its content: the extension and the declared type have to match the bytes. An XLSX (ZIP bytes and a name ending in \".xlsx\") is accepted only for the types that accept it (for example, `LISTADO_CFDI_NOMINAS`): it is not read automatically and stays in `needs_review`; for any other type it returns 400 `archivo_invalido`. A document specific to the customer (the instance's document profile defines its formats) never reaches `valid`: it stays in `needs_review` with the note \"Customer-specific document: human review\".\n- `tipo`: a `codigo` from `GET /api/v1/document-types`, or a code from your company in `codigos_del_cliente` (for example `03`). With a code from your company, the document is stored with that key in `clave_externa`. If the code points to a type that is not active in the instance, 400 `parametro_invalido` on `tipo`. If your company's document profile requires documents by code (`exigirPorCodigo`), a type with several codes (for example the payroll-declaration ones: `11`, `12` and `15`) is always uploaded with your company's code: with the Vigía Legal code (`DECLARACION_SAT_SUELDOS`) it returns 400 `parametro_invalido` on `tipo`, and the message says which codes it accepts. If the file name follows your company's naming convention (see below), you can omit it.\n- `parte`: optional, integer from 1 to 99. Only with a code from your company: `04` + `parte=1` becomes `04_1`. With a Vigía Legal code it returns 400 on `parte`.\n- `periodo`: `YYYY-MM`, or `YYYY-MM-Qn` (half-month period) or `YYYY-MM-Sdd` (week) for types with `admite_quincena` and `admite_semana`. The week is seven consecutive days and `dd` is its fourth day, which has to exist in the month of `YYYY-MM`: from September 28 to October 4 it is `2026-10-S01`. **Optional for types with `exige_periodo: false`** (the initial ones: service report, REPSE registration, contract…): without it, the current month in Mexico City time is used; for all others it is required. The month has to be in the type's `meses_en_que_se_exige`: a bimonthly type goes with the even month that closes the two-month period, a four-month type with January, May or September. Any other month returns 400 `parametro_invalido`. For types with `admite_quincena` (the payroll CFDI) the half-month period or the week is required: the bare month (`YYYY-MM`) returns 400 `parametro_invalido` with `param: \"periodo\"`, because without the half-month period or the week the receipt does not appear in the worker matrix or in the traffic-light status and the second half-month would replace the first. No type accepts a month later than the current month (Mexico City time), including those with `exige_periodo: false` when they send `periodo`: 400 `parametro_invalido` with `param: \"periodo\"`.\n- `empleado`: required for types with `trabajador` scope and forbidden for those with `empresa` scope. It is the `trabajador_id`, and it has to be a worker of THIS vendor. **Exception: the XML of a payroll CFDI (`CFDI_NOMINA`) can be sent without `empleado`.** The worker is taken from the CFDI's recipient: it is looked up among THIS vendor's workers by RFC, CURP or NSS and, if it does not exist, it is registered with the recipient's data (encrypted) and the audit log records it with the origin \"cfdi\". It applies only if the XML is a payroll CFDI (`TipoDeComprobante` N with the payroll complement; an income invoice or another receipt returns 400 `archivo_invalido` and no one is registered) and if the issuer's RFC is that of the vendor in the route: otherwise, 400 `cfdi_emisor_no_coincide`. If the CFDI carries no RFC, CURP or NSS for the recipient, or these match two different workers, 400 `parametro_invalido` on `empleado`. A payroll PDF still requires `empleado`. SIPARE payments (`PAGO_IMSS`, `PAGO_INFONAVIT`) and the cédulas (`COMPROBANTE_SUA`, `CEDULA_BIMESTRAL_INFONAVIT`) have `empresa` scope: one per employer registration, with no `empleado`.\n- `contrato`: optional. A contract of THIS vendor.\n- `reemplazar`: optional, `true` or `false` (default: `false`; in multipart, the text \"true\" or \"false\"). With `true`, the new version immediately replaces the current valid document, which stops counting while the new one is validated. With no current valid document it does nothing. Any other value returns 400 `parametro_invalido` with `param: \"reemplazar\"`. In the two-step upload it goes in the confirmation (step 3), not in the authorization: in step 1 it is not read. Sending it as `true` with an `Idempotency-Key` that was already used without it is a different request: 422 `idempotency_key_reutilizada`.\n\n**File naming convention.** If the instance has codes from your company (`codigos_del_cliente`) and the file name follows `CC_RFC_MMMAA[_n].ext` (for example `03_AAA010101AAA_SEP26.pdf` or `04_AAA010101AAA_SEP26_2.pdf`), the upload takes the `tipo` from the name (`CC`, a code from your company), the `periodo` (`MMM` from ENE to DIC and a two-digit `AA`: SEP26 is `2026-09`) and the `parte` (`_n`) when you do not send them. The payroll CFDI follows `19_<NAME><n>_MMMAA.xml`, where `n` is the half-month period: `19_PEREZ LOPEZ JUAN01_SEP26.xml` is `2026-09-Q1`. Rules:\n- If you send `tipo`, `periodo` or `parte` and they contradict the name, or if the RFC in the name is not that of the vendor in the route, it returns 400 `nomenclatura_no_coincide` and `param` names the field (`tipo`, `periodo`, `parte` or `archivo`). What the name does not say contradicts nothing.\n- For types with no period (`exige_periodo: false`, such as the service report and the REPSE registration) the month in the name is ignored.\n- For the payroll CFDI the name states the half-month period, so the `periodo` you send carries `-Qn` (or the week `-Sdd` of the same month, which the name cannot state): with `19_PEREZ LOPEZ JUAN01_SEP26.xml` it is `2026-09-Q1`. The bare month (`2026-09`) does not match and returns 400 `nomenclatura_no_coincide` on `periodo`; omit the field and it is taken from the name.\n- A name that does not follow the pattern, or a code that is not from your company, changes nothing: the upload behaves as if there were no name. Without codes from your company in the instance, the naming convention does not apply.\n- The shape of the name is defined by your instance's document profile (for example, `CC_RFC_MMMAA[_n]`). If the profile marks it as mandatory, a name that does not follow it, or that has a code that is not from your company, is 400 `nomenclatura_no_coincide` with `param: \"archivo\"` (`nombre_archivo` in the two-step upload).\n- It applies equally in the two-step upload, on `nombre_archivo`.\n\n**`Idempotency-Key` is required.** Send a unique value per operation (a UUID) and repeat it as is if you retry: with the same request you get the same response (with `Idempotent-Replayed: true`) and the document is not duplicated. The key belongs to your company, not to the API key: it works even if you rotate the API key between one attempt and another. It is valid for 24 hours. A validation error (400, 404) does not consume it.\n\n**Limits:** 60 uploads per minute per API key and 1,000 per day for your company (rolling 24 h window), in addition to the general limits. To load a large history, contact support.\n\nRequires the scope `documentos:escribir`.\n\nA publishing key (`proveedor:publicar`) can also use it, but only on the RFC it was issued for: with any other RFC it returns 403 \"rfc_no_autorizado\", whether or not that RFC exists in your instance.",
         "parameters": [
           {
             "name": "rfc",
@@ -3314,6 +3320,7 @@
                   "vigente_hasta": null,
                   "trabajador_id": null,
                   "clave_externa": null,
+                  "codigo_externo": null,
                   "contrato_id": null,
                   "subido_en": "2026-10-09T16:02:41.318274Z",
                   "validado_en": null,
@@ -3324,7 +3331,7 @@
             }
           },
           "400": {
-            "description": "A field is missing or does not have the expected shape (\"param\" says which), contradicts the file name, the file is not what it claims to be, the XML without \"empleado\" is not a payroll CFDI or its issuer is not the vendor, the body is not multipart, \"reemplazar\" is neither true nor false, or \"Idempotency-Key\" is missing.",
+            "description": "A field is missing or does not have the expected shape (\"param\" says which), contradicts the file name, the file is not what it claims to be, the XML without \"empleado\" is not a payroll CFDI or its issuer is not the vendor, the body is not multipart, \"reemplazar\" is neither true nor false, the \"tipo\" is the Vigía Legal code of a type that is uploaded with your company's code (a profile that requires documents by code), or \"Idempotency-Key\" is missing.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/IdDePedido"
@@ -6227,6 +6234,7 @@
                   "vigente_hasta": null,
                   "trabajador_id": "emp_ejemplo_1",
                   "clave_externa": null,
+                  "codigo_externo": null,
                   "contrato_id": null,
                   "subido_en": "2026-10-01T18:40:05.000318Z",
                   "validado_en": "2026-10-01T18:41:12.774401Z",
@@ -6915,10 +6923,20 @@
         "description": "The vendor's status in Vigía Legal changed (for example, from `compliant` to `non_compliant`). The test event from Settings goes out with this type, `entity_type: \"test\"` and a different `data` (`test: true` and `note`), without the fields below. `old_status` and `new_status` are the statuses stored before and after the calculation; the one shown by the screen and the API (`provider_status`, `estado`) may differ while required documents are missing: for example, a newly registered vendor is shown as `onboarding` and its first calculation reports `compliant` as `old_status`. If only the displayed status changes, this event does not go out. When you receive it, read the current status at `GET /providers/{rfc}/status`.\n\n**Module:** core (always enabled). An event from a module that is not enabled is not emitted.\n\n**`entity_id`:** The vendor's `id` in Vigía Legal.\n\nVerify the signature before processing (see \"Webhooks\" in the introduction). Respond 2xx in under 10 seconds; discard by `event_id` whatever you have already processed: delivery is at least once.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<Unix seconds>,v1=<hex>`: `t` is the time of this delivery attempt and `v1` is the hexadecimal HMAC-SHA256 of `<t>.<raw body>`, using the endpoint secret as the key.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint's secret as the key.",
+            "description": "Previous signature, without a timestamp: `sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint secret as the key. It is still sent for integrations that already verify it.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -7054,10 +7072,20 @@
         "description": "The STPS REPSE registry result changed for the provider and the next lookup confirmed it. It covers crossing the payment line, from \"current\" (or about to expire, or ambiguous) to `sin_registro`, `no_vigente` or `vencido`, or the reverse, the move to `difiere_del_documento` and the move from `difiere_del_documento` to a result that holds payment (notified as `se_cae`). A result that appears only once does not notify. It fires once per change; a provider's first lookup does not notify. `retiene_pagos` is the \"The STPS registry holds payments\" setting at the time of the notice: with it off, the change only notifies and does not hold invoices. It goes out on the dispatcher's next run (up to ~10 minutes). The `event_id` is deterministic per change: a resend carries the same one. For the current result read `GET /providers/{rfc}/status`.\n\n**Module:** core (always enabled). An event from a module that is not enabled is not emitted.\n\n**`entity_id`:** The provider's `id` in Vigía Legal.\n\nVerify the signature before processing (see \"Webhooks\" in the introduction). Respond 2xx in under 10 seconds; discard by `event_id` whatever you have already processed: delivery is at least once.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<Unix seconds>,v1=<hex>`: `t` is the time of this delivery attempt and `v1` is the hexadecimal HMAC-SHA256 of `<t>.<raw body>`, using the endpoint secret as the key.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint's secret as the key.",
+            "description": "Previous signature, without a timestamp: `sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint secret as the key. It is still sent for integrations that already verify it.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -7194,10 +7222,20 @@
         "description": "A document changed to `expired`. It goes out together with `document.status_changed` and with the same `data`. `documento` is the current status at emission, which may be later than the change.\n\n**Module:** core (always enabled). An event from a module that is not enabled is not emitted.\n\n**`entity_id`:** The document's `id`.\n\nVerify the signature before processing (see \"Webhooks\" in the introduction). Respond 2xx in under 10 seconds; discard by `event_id` whatever you have already processed: delivery is at least once.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<Unix seconds>,v1=<hex>`: `t` is the time of this delivery attempt and `v1` is the hexadecimal HMAC-SHA256 of `<t>.<raw body>`, using the endpoint secret as the key.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint's secret as the key.",
+            "description": "Previous signature, without a timestamp: `sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint secret as the key. It is still sent for integrations that already verify it.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -7308,6 +7346,7 @@
                     "vigente_hasta": "2026-11-30",
                     "trabajador_id": null,
                     "clave_externa": null,
+                    "codigo_externo": null,
                     "contrato_id": null,
                     "subido_en": "2026-11-02T14:58:10.000Z",
                     "validado_en": "2026-11-02T15:04:05.000Z",
@@ -7339,10 +7378,20 @@
         "description": "The status of a document changed: registration, validation, review, rejection, expiration or replacement. It goes out in the dispatcher's next run (up to ~10 minutes). `estado_anterior` is `null` when the document has just been created. The `event_id` is deterministic per change: a resend carries the same one.\n\n**Module:** core (always enabled). An event from a module that is not enabled is not emitted.\n\n**`entity_id`:** The document's `id`.\n\nVerify the signature before processing (see \"Webhooks\" in the introduction). Respond 2xx in under 10 seconds; discard by `event_id` whatever you have already processed: delivery is at least once.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<Unix seconds>,v1=<hex>`: `t` is the time of this delivery attempt and `v1` is the hexadecimal HMAC-SHA256 of `<t>.<raw body>`, using the endpoint secret as the key.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint's secret as the key.",
+            "description": "Previous signature, without a timestamp: `sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint secret as the key. It is still sent for integrations that already verify it.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -7459,6 +7508,7 @@
                     "vigente_hasta": "2026-11-30",
                     "trabajador_id": null,
                     "clave_externa": null,
+                    "codigo_externo": null,
                     "contrato_id": null,
                     "subido_en": "2026-11-02T14:58:10.000Z",
                     "validado_en": "2026-11-02T15:04:05.000Z",
@@ -7490,10 +7540,20 @@
         "description": "A CFDI was put on hold for compliance, on entry or when re-evaluated from the dashboard.\n\n**Module:** `cfdi`. An event from a module that is not enabled is not emitted.\n\n**`entity_id`:** The CFDI's UUID.\n\nVerify the signature before processing (see \"Webhooks\" in the introduction). Respond 2xx in under 10 seconds; discard by `event_id` whatever you have already processed: delivery is at least once.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<Unix seconds>,v1=<hex>`: `t` is the time of this delivery attempt and `v1` is the hexadecimal HMAC-SHA256 of `<t>.<raw body>`, using the endpoint secret as the key.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint's secret as the key.",
+            "description": "Previous signature, without a timestamp: `sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint secret as the key. It is still sent for integrations that already verify it.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -7597,10 +7657,20 @@
         "description": "A held CFDI changed to `cleared` when re-evaluated from the dashboard.\n\n**Module:** `cfdi`. An event from a module that is not enabled is not emitted.\n\n**`entity_id`:** The CFDI's UUID.\n\nVerify the signature before processing (see \"Webhooks\" in the introduction). Respond 2xx in under 10 seconds; discard by `event_id` whatever you have already processed: delivery is at least once.",
         "parameters": [
           {
+            "name": "X-Vigia-Signature-256",
+            "in": "header",
+            "required": true,
+            "description": "`t=<Unix seconds>,v1=<hex>`: `t` is the time of this delivery attempt and `v1` is the hexadecimal HMAC-SHA256 of `<t>.<raw body>`, using the endpoint secret as the key.",
+            "schema": {
+              "type": "string",
+              "example": "t=1791385800,v1=48c539ceac40260f35dfad2d6c0376080c1082a2495bd82cda2694c3d5026c35"
+            }
+          },
+          {
             "name": "X-Vigia-Signature",
             "in": "header",
             "required": true,
-            "description": "`sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint's secret as the key.",
+            "description": "Previous signature, without a timestamp: `sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body, using the endpoint secret as the key. It is still sent for integrations that already verify it.",
             "schema": {
               "type": "string",
               "example": "sha256=d602cfdf98ee5971c8975e92e5438a2ef4c1f9f7d1e4eda653b0bddad62adccb"
@@ -8220,7 +8290,8 @@
           "obligatorio",
           "vigencia_dias",
           "admite_quincena",
-          "exige_periodo"
+          "exige_periodo",
+          "codigos_externos"
         ],
         "properties": {
           "codigo": {
@@ -8292,6 +8363,13 @@
           "exige_periodo": {
             "type": "boolean",
             "description": "\"false\" for initial types (service entry, REPSE registration, contract…): when uploading them, \"periodo\" is optional and, if missing, today's month in Mexico City time is used."
+          },
+          "codigos_externos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Your company's codes for this type (the keys of `codigos_del_cliente` that point to it), in order. Empty if the instance has no codes for the type."
           }
         }
       },
@@ -9109,6 +9187,7 @@
           "vigente_hasta",
           "trabajador_id",
           "clave_externa",
+          "codigo_externo",
           "contrato_id",
           "subido_en",
           "validado_en",
@@ -9170,7 +9249,9 @@
                 "periodo_fuera_de_presentacion",
                 "concepto_faltante",
                 "cruce_no_coincide",
-                "no_reemplaza_al_valido"
+                "no_reemplaza_al_valido",
+                "periodo_no_leido",
+                "tipo_no_coincide"
               ]
             },
             "description": "Why it is not valid, is under review, expired or was replaced. Empty in the other statuses."
@@ -9201,6 +9282,13 @@
             ],
             "description": "The key your system gave the document when uploading it (\"04\", \"04_1\"), or null if it had none. With a key, each key has its own current version: a new document only replaces those with the SAME key (same vendor, type, period, and worker). Without a key, the upload replaces all versions of the type and period. The traffic-light status does not distinguish keys: it still looks at type and period.",
             "pattern": "^[A-Za-z0-9]{1,16}(_[0-9]{1,3})?$"
+          },
+          "codigo_externo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Your company's code for this document: the one in its `clave_externa` without the part (\"04_1\" -> \"04\"); if it has no key, the only code its type has on the instance; otherwise (no code, or several), null. Informative: the `tipo=` filter by your company's code looks only at the key the document was uploaded with."
           },
           "contrato_id": {
             "type": [
