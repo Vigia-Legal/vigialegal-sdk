@@ -228,7 +228,7 @@ export interface paths {
          * Guardar el contrato de un proveedor, por su número
          * @description Da de alta o actualiza el contrato de un proveedor identificado por su **número** (el de su ERP), sin guardar ningún id de Vigía Legal.
          *
-         *     **Es un PUT por número:** la primera vez crea el contrato (**201**); las siguientes lo **actualizan** (**200**) y solo cambian los campos que el cuerpo trae: lo demás (la obra SIROC, el responsable, el monto) se conserva. El número se recorta: `" CT-0042 "` es el mismo contrato que `CT-0042`. Dos `PUT` simultáneos con el mismo número terminan en un solo contrato, nunca en un error.
+         *     **Es un PUT por número:** la primera vez crea el contrato (**201**); las siguientes lo **actualizan** (**200**) y solo cambian los campos que el cuerpo trae: lo demás (la obra SIROC, el responsable, el monto) se conserva. El número se recorta: `" C-0042 "` es el mismo contrato que `C-0042`. Dos `PUT` simultáneos con el mismo número terminan en un solo contrato, nunca en un error.
          *
          *     **Para crearlo** hacen falta `descripcion` y `fecha_inicio` (400 con ese `param` si faltan). Un `tipo_servicio` que no está en el catálogo, un `registro_patronal` cuyo dígito verificador no cuadra o una `fecha_fin` anterior al inicio son un 400 con su `param`.
          *
@@ -293,7 +293,7 @@ export interface paths {
          *     - En los tipos sin período (`exige_periodo: false`, como el acta y el registro REPSE) el mes del nombre se ignora.
          *     - En el CFDI de nómina el nombre dice la quincena, así que el `periodo` que mande lleva `-Qn` (o la semana `-Sdd` del mismo mes, que el nombre no puede decir): con `19_PEREZ LOPEZ JUAN01_SEP26.xml` es `2026-09-Q1`. El mes a secas (`2026-09`) no coincide y da 400 `nomenclatura_no_coincide` en `periodo`; omita el campo y se toma del nombre.
          *     - Un nombre que no sigue el patrón, o un código que no es de su empresa, no cambia nada: la subida se comporta como si no hubiera nombre. Sin códigos de su empresa en la instancia, la nomenclatura no aplica.
-         *     - La forma del nombre la define el perfil documental de su instancia; con un perfil de ejemplo es `CC_RFC_MMMAA[_n]`. Si el perfil la marca como obligatoria, un nombre que no la sigue, o con un código que no es de su empresa, es 400 `nomenclatura_no_coincide` con `param: "archivo"` (`nombre_archivo` en la subida en dos pasos).
+         *     - La forma del nombre la define el perfil documental de su instancia (por ejemplo, `CC_RFC_MMMAA[_n]`). Si el perfil la marca como obligatoria, un nombre que no la sigue, o con un código que no es de su empresa, es 400 `nomenclatura_no_coincide` con `param: "archivo"` (`nombre_archivo` en la subida en dos pasos).
          *     - Rige igual en la subida en dos pasos, sobre `nombre_archivo`.
          *
          *     **`Idempotency-Key` es obligatorio.** Mande un valor único por operación (un UUID) y repítalo tal cual si reintenta: con el mismo pedido recibe la misma respuesta (con `Idempotent-Replayed: true`) y no se duplica el documento. La clave es de su empresa, no de la llave: sirve aunque rote la llave entre un intento y otro. Vale 24 horas. Un error de validación (400, 404) no la consume.
@@ -824,6 +824,8 @@ export interface components {
             admite_semana?: boolean;
             /** @description «false» en los tipos iniciales (acta, registro REPSE, contrato…): al subirlos, «periodo» es opcional y, si falta, se toma el mes de hoy en hora de Ciudad de México. */
             exige_periodo: boolean;
+            /** @description Los códigos de su empresa para este tipo (las llaves de `codigos_del_cliente` que apuntan a él), en orden. Vacío si la instancia no tiene códigos para el tipo. */
+            codigos_externos: string[];
         };
         TiposDeDocumento: {
             tipos: components["schemas"]["TipoDeDocumento"][];
@@ -1028,7 +1030,7 @@ export interface components {
              */
             estado: "pending" | "processing" | "valid" | "invalid" | "needs_review" | "expired" | "superseded";
             /** @description Por qué no es válido, está en revisión, venció o fue reemplazado. Vacío en los demás estados. */
-            motivos: ("rechazo_tipo_incorrecto" | "rechazo_periodo_incorrecto" | "rechazo_ilegible" | "rechazo_vencido" | "rechazo_rfc_no_coincide" | "rechazo_incompleto" | "rechazo_otro" | "integridad_sospechosa" | "autoridad_no_coincide" | "autoridad_no_reconocida" | "emision_anterior_al_periodo" | "requiere_revision" | "no_valido" | "vencido" | "reemplazado" | "razon_social_difiere" | "registro_patronal_no_coincide" | "periodo_no_coincide" | "periodo_fuera_de_presentacion" | "concepto_faltante" | "cruce_no_coincide" | "no_reemplaza_al_valido")[];
+            motivos: ("rechazo_tipo_incorrecto" | "rechazo_periodo_incorrecto" | "rechazo_ilegible" | "rechazo_vencido" | "rechazo_rfc_no_coincide" | "rechazo_incompleto" | "rechazo_otro" | "integridad_sospechosa" | "autoridad_no_coincide" | "autoridad_no_reconocida" | "emision_anterior_al_periodo" | "requiere_revision" | "no_valido" | "vencido" | "reemplazado" | "razon_social_difiere" | "registro_patronal_no_coincide" | "periodo_no_coincide" | "periodo_fuera_de_presentacion" | "concepto_faltante" | "cruce_no_coincide" | "no_reemplaza_al_valido" | "periodo_no_leido" | "tipo_no_coincide")[];
             /** @description «true» si el documento venció pero fue válido para su período, que ya cerró: sirve como evidencia para auditorías hacia atrás. No cambia «estado»: un vencido no cuenta para el pago del mes en curso. Solo tipos mensuales, bimestrales y cuatrimestrales. */
             cubrio_su_periodo?: boolean;
             /**
@@ -1040,6 +1042,8 @@ export interface components {
             trabajador_id: string | null;
             /** @description La clave que su sistema le puso al documento al subirlo («04», «04_1»), o null si no llevó. Con clave, cada clave tiene su propia versión vigente: un documento nuevo solo reemplaza a los de la MISMA clave (mismo proveedor, tipo, período y trabajador). Sin clave, la subida reemplaza todas las versiones del tipo y período. El semáforo no distingue claves: sigue mirando tipo y período. */
             clave_externa: string | null;
+            /** @description El código de su empresa para este documento: el de su `clave_externa` sin la parte («04_1» → «04»); si no tiene clave, el único código que su tipo tiene en la instancia; si no (sin código o con varios), null. Es informativo: el filtro `tipo=` por código de su empresa mira solo la clave con que se subió el documento. */
+            codigo_externo: string | null;
             contrato_id: string | null;
             /** Format: date-time */
             subido_en: string;
@@ -1557,7 +1561,8 @@ export interface operations {
                      *           "obligatorio": true,
                      *           "vigencia_dias": null,
                      *           "admite_quincena": false,
-                     *           "admite_semana": false
+                     *           "admite_semana": false,
+                     *           "codigos_externos": []
                      *         },
                      *         {
                      *           "codigo": "CFDI_NOMINA",
@@ -1584,7 +1589,8 @@ export interface operations {
                      *           "obligatorio": true,
                      *           "vigencia_dias": null,
                      *           "admite_quincena": true,
-                     *           "admite_semana": true
+                     *           "admite_semana": true,
+                     *           "codigos_externos": []
                      *         },
                      *         {
                      *           "codigo": "OPINION_SAT",
@@ -1611,7 +1617,8 @@ export interface operations {
                      *           "obligatorio": true,
                      *           "vigencia_dias": 30,
                      *           "admite_quincena": false,
-                     *           "admite_semana": false
+                     *           "admite_semana": false,
+                     *           "codigos_externos": []
                      *         },
                      *         {
                      *           "codigo": "REGISTRO_REPSE",
@@ -1625,7 +1632,8 @@ export interface operations {
                      *           "obligatorio": true,
                      *           "vigencia_dias": null,
                      *           "admite_quincena": false,
-                     *           "admite_semana": false
+                     *           "admite_semana": false,
+                     *           "codigos_externos": []
                      *         }
                      *       ],
                      *       "periodo": {
@@ -1814,7 +1822,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "rfc": "AAA010101AAA",
+                 *       "rfc": "CCC030303CCC",
                  *       "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
                  *       "numero_repse": "AR12345/2024",
                  *       "vigencia_repse": "2027-06-30",
@@ -1840,7 +1848,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "rfc": "AAA010101AAA",
+                     *       "rfc": "CCC030303CCC",
                      *       "razon_social": "Servicios Integrales del Norte, S.A. de C.V.",
                      *       "estado": "onboarding",
                      *       "semaforo": null,
@@ -1893,11 +1901,11 @@ export interface operations {
                      * @example {
                      *       "proveedor": {
                      *         "id": "prov_ejemplo_existente",
-                     *         "rfc": "AAA010101AAA"
+                     *         "rfc": "CCC030303CCC"
                      *       },
                      *       "error": {
                      *         "code": "proveedor_existe",
-                     *         "message": "Ya hay un proveedor con el RFC AAA010101AAA.",
+                     *         "message": "Ya hay un proveedor con el RFC CCC030303CCC.",
                      *         "param": "rfc"
                      *       },
                      *       "request_id": "req_8kLq2vR7xN1cT5mB0wZ3pJ6a"
@@ -1964,7 +1972,7 @@ export interface operations {
                  * @example {
                  *       "proveedores": [
                  *         {
-                 *           "rfc": "CCC030303CCC",
+                 *           "rfc": "AAA010101AAA",
                  *           "razon_social": "Mantenimiento Industrial del Bajío, S.A. de C.V.",
                  *           "contacto_nombre": "Jorge Ramírez",
                  *           "contacto_correo": "jorge.ramirez@ejemplo.mx"
@@ -1977,7 +1985,7 @@ export interface operations {
                  *         },
                  *         {
                  *           "rfc": "XAXX010101000",
-                 *           "razon_social": "Limpieza Industrial Monterrey, S.A. de C.V.",
+                 *           "razon_social": "Pedro Salinas Garza",
                  *           "contacto_nombre": "Pedro Salinas",
                  *           "contacto_correo": "pedro.salinas"
                  *         }
@@ -2008,7 +2016,7 @@ export interface operations {
                      *       "resultados": [
                      *         {
                      *           "indice": 0,
-                     *           "rfc": "CCC030303CCC",
+                     *           "rfc": "AAA010101AAA",
                      *           "resultado": "creado",
                      *           "id": "prov_ejemplo_nuevo"
                      *         },
@@ -2140,7 +2148,7 @@ export interface operations {
                      *       "contratos": [
                      *         {
                      *           "id": "ctr_ejemplo_0042",
-                     *           "numero": "CT-0042",
+                     *           "numero": "C-0042",
                      *           "descripcion": "Servicio de mantenimiento de planta",
                      *           "tipo_servicio": "mantenimiento",
                      *           "registro_patronal": "D15-59690-10-5",
@@ -2247,7 +2255,7 @@ export interface operations {
                     /**
                      * @example {
                      *       "id": "ctr_ejemplo_0042",
-                     *       "numero": "CT-0042",
+                     *       "numero": "C-0042",
                      *       "descripcion": "Servicio de mantenimiento de planta",
                      *       "tipo_servicio": "mantenimiento",
                      *       "registro_patronal": "D15-59690-10-5",
@@ -2274,7 +2282,7 @@ export interface operations {
                     /**
                      * @example {
                      *       "id": "ctr_ejemplo_0042",
-                     *       "numero": "CT-0042",
+                     *       "numero": "C-0042",
                      *       "descripcion": "Servicio de mantenimiento de planta",
                      *       "tipo_servicio": "mantenimiento",
                      *       "registro_patronal": "D15-59690-10-5",
@@ -2368,7 +2376,7 @@ export interface operations {
     documentosDeProveedor: {
         parameters: {
             query?: {
-                /** @description Un `codigo` de `GET /api/v1/document-types` o un código de su empresa de `codigos_del_cliente` (por ejemplo `03`): con un código de su empresa trae los documentos de su tipo cuya `clave_externa` es esa clave o la lleva con parte (`03`, `03_1`). Un tipo del catálogo desactivado en su instancia contesta la lista igual y agrega el aviso `tipo_desactivado` en `avisos`. */
+                /** @description Un `codigo` de `GET /api/v1/document-types` o un código de su empresa de `codigos_del_cliente` (por ejemplo `03`): con un código de su empresa trae solo los documentos que se subieron con esa clave en `clave_externa`, o con parte (`03`, `03_1`): para filtrar por su código, suba el documento con `clave_externa`. Un tipo del catálogo desactivado en su instancia contesta la lista igual y agrega el aviso `tipo_desactivado` en `avisos`. */
                 tipo?: string;
                 /** @description `YYYY-MM` (trae también sus quincenas y sus semanas), `YYYY-MM-Qn` o `YYYY-MM-Sdd` (exactos). */
                 periodo?: string;
@@ -2415,6 +2423,7 @@ export interface operations {
                      *           "vigente_hasta": "2026-09-03T16:03:10.551208Z",
                      *           "trabajador_id": null,
                      *           "clave_externa": null,
+                     *           "codigo_externo": null,
                      *           "contrato_id": null,
                      *           "subido_en": "2026-08-04T16:02:44.120934Z",
                      *           "validado_en": "2026-08-04T16:03:10.551208Z",
@@ -2432,6 +2441,7 @@ export interface operations {
                      *           "vigente_hasta": "2026-10-03T15:21:02.117004Z",
                      *           "trabajador_id": null,
                      *           "clave_externa": null,
+                     *           "codigo_externo": null,
                      *           "contrato_id": null,
                      *           "subido_en": "2026-09-03T15:20:11.482913Z",
                      *           "validado_en": "2026-09-03T15:21:02.117004Z",
@@ -2594,6 +2604,7 @@ export interface operations {
                      *       "vigente_hasta": null,
                      *       "trabajador_id": null,
                      *       "clave_externa": null,
+                     *       "codigo_externo": null,
                      *       "contrato_id": null,
                      *       "subido_en": "2026-10-09T16:02:41.318274Z",
                      *       "validado_en": null,
@@ -3499,6 +3510,7 @@ export interface operations {
                      *       "vigente_hasta": null,
                      *       "trabajador_id": "emp_ejemplo_1",
                      *       "clave_externa": null,
+                     *       "codigo_externo": null,
                      *       "contrato_id": null,
                      *       "subido_en": "2026-10-01T18:40:05.000318Z",
                      *       "validado_en": "2026-10-01T18:41:12.774401Z",
@@ -3745,7 +3757,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. */
+                /** @description `t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave. */
+                "X-Vigia-Signature-256": string;
+                /** @description Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican. */
                 "X-Vigia-Signature": string;
                 /** @description El tipo de evento; el mismo valor que `event_type` del cuerpo. */
                 "X-Vigia-Event-Type": string;
@@ -3809,7 +3823,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. */
+                /** @description `t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave. */
+                "X-Vigia-Signature-256": string;
+                /** @description Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican. */
                 "X-Vigia-Signature": string;
                 /** @description El tipo de evento; el mismo valor que `event_type` del cuerpo. */
                 "X-Vigia-Event-Type": string;
@@ -3878,7 +3894,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. */
+                /** @description `t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave. */
+                "X-Vigia-Signature-256": string;
+                /** @description Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican. */
                 "X-Vigia-Signature": string;
                 /** @description El tipo de evento; el mismo valor que `event_type` del cuerpo. */
                 "X-Vigia-Event-Type": string;
@@ -3912,6 +3930,7 @@ export interface operations {
                  *           "vigente_hasta": "2026-11-30",
                  *           "trabajador_id": null,
                  *           "clave_externa": null,
+                 *           "codigo_externo": null,
                  *           "contrato_id": null,
                  *           "subido_en": "2026-11-02T14:58:10.000Z",
                  *           "validado_en": "2026-11-02T15:04:05.000Z",
@@ -3960,7 +3979,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. */
+                /** @description `t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave. */
+                "X-Vigia-Signature-256": string;
+                /** @description Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican. */
                 "X-Vigia-Signature": string;
                 /** @description El tipo de evento; el mismo valor que `event_type` del cuerpo. */
                 "X-Vigia-Event-Type": string;
@@ -3994,6 +4015,7 @@ export interface operations {
                  *           "vigente_hasta": "2026-11-30",
                  *           "trabajador_id": null,
                  *           "clave_externa": null,
+                 *           "codigo_externo": null,
                  *           "contrato_id": null,
                  *           "subido_en": "2026-11-02T14:58:10.000Z",
                  *           "validado_en": "2026-11-02T15:04:05.000Z",
@@ -4042,7 +4064,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. */
+                /** @description `t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave. */
+                "X-Vigia-Signature-256": string;
+                /** @description Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican. */
                 "X-Vigia-Signature": string;
                 /** @description El tipo de evento; el mismo valor que `event_type` del cuerpo. */
                 "X-Vigia-Event-Type": string;
@@ -4103,7 +4127,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. */
+                /** @description `t=<segundos Unix>,v1=<hex>`: `t` es la hora de este intento de entrega y `v1` es el HMAC-SHA256 hexadecimal de `<t>.<cuerpo crudo>`, con el secreto del endpoint como llave. */
+                "X-Vigia-Signature-256": string;
+                /** @description Firma anterior, sin marca de tiempo: `sha256=` seguido del HMAC-SHA256 hexadecimal del cuerpo crudo, con el secreto del endpoint como llave. Se sigue enviando para las integraciones que ya la verifican. */
                 "X-Vigia-Signature": string;
                 /** @description El tipo de evento; el mismo valor que `event_type` del cuerpo. */
                 "X-Vigia-Event-Type": string;
